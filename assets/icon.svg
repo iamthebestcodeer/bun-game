@@ -1,4 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#7c3aed"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">BG</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32">
+<g stroke="#1b0816" stroke-width="1.1" fill="#f47746">
+<path d="M12 14C5 6 9 0 12 5Q14 8 14 14C15 1 23 2 19 9L16 14"/>
+<ellipse cx="3" cy="21" rx="2.5" ry="3.3"/>
+<path d="M5 23C5 8 25 6 30 20Q33 28 22 28H10Q5 28 5 23Z"/>
+</g>
+<path fill="#d84c35" d="M6 21Q9 27 28 25Q26 28 10 27Q6 27 6 21"/>
+<path fill="#ffad69" d="M9 17Q10 13 16 13Q13 14 9 17"/>
+<g fill="white"><ellipse cx="22" cy="17.5" rx="3" ry="3.8"/><ellipse cx="27" cy="17.5" rx="2.2" ry="3.4"/></g>
+<g fill="#190d1b"><ellipse cx="23" cy="18" rx="1.8" ry="2.4"/><ellipse cx="28" cy="18" rx="1.25" ry="2.2"/><path d="M23 21Q26 20 29 22Q26 25 23 21"/></g>
 </svg>

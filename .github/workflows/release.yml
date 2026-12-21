@@ -1,0 +1,91 @@
+name: Build and release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            rid: linux-x64
+          - os: windows-2022
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile native game
+        run: dotnet publish BunRun.csproj -c Release -r ${{ matrix.rid }} -o dist/BunRun
+      - name: Test and package Linux
+        if: runner.os == 'Linux'
+        run: |
+          test -s dist/BunRun/libraylib.so
+          test -s dist/BunRun/assets/poster.png
+          dist/BunRun/BunRun --test
+          cp README.md dist/BunRun/
+          tar -C dist --exclude='*.dbg' -czf BunRun-linux-x64.tar.gz BunRun
+      - name: Test and package Windows
+        if: runner.os == 'Windows'
+        run: |
+          if (!(Test-Path dist/BunRun/raylib.dll) -or !(Test-Path dist/BunRun/assets/poster.png)) { throw 'Missing game assets' }
+          ./dist/BunRun/BunRun.exe --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item README.md dist/BunRun/
+          Remove-Item dist/BunRun/*.pdb -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/BunRun -DestinationPath BunRun-win-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.rid }}
+          path: BunRun-${{ matrix.rid }}.*
+          if-no-files-found: error
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet workload install wasm-tools
+      - run: dotnet publish BunRun.csproj -c Release -r browser-wasm
+      - name: Package static site
+        run: |
+          cd bin/Release/net10.0/browser-wasm/AppBundle
+          test -s index.html && test -s main.js || exit 1
+          test -n "$(find _framework -name '*.wasm' -size +0c -print -quit)"
+          cp "$GITHUB_WORKSPACE/assets/OFL.txt" .
+          zip -qr "$GITHUB_WORKSPACE/BunRun-browser-wasm.zip" index.html main.js _framework OFL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-wasm
+          path: BunRun-browser-wasm.zip
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, browser]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum BunRun-linux-x64.tar.gz BunRun-win-x64.zip BunRun-browser-wasm.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Run Bun Bun Run $GITHUB_REF_NAME" \
+            --notes "Extract the Windows or Linux x64 archive and launch BunRun. For WebAssembly, serve the extracted site over HTTP or HTTPS. Scores, music preferences, and unfinished climbs save locally. Press Space or tap to resume, or R to restart while paused." \
+            BunRun-* SHA256SUMS.txt

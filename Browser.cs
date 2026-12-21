@@ -1,0 +1,17 @@
+#if BROWSER
+using System.Numerics;
+using System.Runtime.InteropServices.JavaScript;
+using System.Runtime.Versioning;
+
+[assembly: SupportedOSPlatform("browser")]
+public static partial class Browser
+{
+    internal static Action Draw = null!, Save = null!;
+    internal static Vector2? Pointer;
+    [JSExport] public static void Tap(double x, double y) => Pointer = new((float)x, (float)y);
+    [JSExport] public static void Frame() => Draw();
+    [JSExport] public static void Suspend() => Save();
+    [JSImport("read", "storage")] internal static partial string Read();
+    [JSImport("write", "storage")] internal static partial void Write(string value);
+}
+#endif

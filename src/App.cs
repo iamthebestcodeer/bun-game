@@ -27,7 +27,8 @@ sealed class App : IDisposable
     int demoArea = 0;
     double previous = GetTime();
     Summary last;
-    bool quit = false, stickHeld;
+    volatile bool quit;
+    bool leaving, stickHeld;
     public bool Rehearsing;
     Bot? driver;
     int visits, driven;
@@ -313,6 +314,9 @@ sealed class App : IDisposable
                 else if (keys.Contains(R) && screenAge > .3f) Start(last.Daily);
                 break;
             case Screen.Title:
+#if !BROWSER
+                if (back) Leave(!leaving);
+#endif
                 break;
             default:
                 if (back) { audio.Play("back"); Save(); Go(behind, behind == Screen.Title ? "play" : behind == Screen.Paused ? "resume" : "again"); }
@@ -566,6 +570,16 @@ sealed class App : IDisposable
         var perch = new Vector2(160, 334);
         kit.Put("ledge0a", perch + new Vector2(-2, 0), new(.5f, 9f / 38), new(1.7f));
         stage.Rabbit.Sit(perch, me.Skin, Sin(clock * .35f) > -.4f ? 1 : -1, 2.15f, clock);
+        if (leaving)
+        {
+            // Ask first: the jump keys can land on the exit button by accident.
+            ui.Panel(new(62, 366, 196, 122));
+            kit.Text("Leave the game?", 160, 392, 19, Kit.Gold, outline: 1.6f);
+            kit.Text("Your progress is saved", 160, 413, 12, Kit.Cream, small: true);
+            if (ui.Button("stay", new(76, 432, 80, 38), "Stay", null, Ui.Orange, 17)) { leaving = false; ui.Open("play"); }
+            if (ui.Button("leave", new(164, 432, 80, 38), "Quit", null, Ui.Violet, 17)) quit = true;
+            return;
+        }
         bool saved = climb.InRun;
         if (ui.Button("play", new(66, 364, 188, 52), saved ? "CONTINUE" : "CLIMB", "play", Ui.Orange, 27, note: saved ? $"Floor {climb.S.Highest}" : null)) { if (saved) Resume(); else Start(false); }
         if (saved)
@@ -578,11 +592,16 @@ sealed class App : IDisposable
         if (ui.Button("feats", new(124, 478, 72, 44), "Feats", null, Ui.Violet, 15)) Open(Screen.Feats, "back");
         if (ui.Button("settings", new(206, 478, 72, 44), "Settings", null, Ui.Violet, 14)) Open(Screen.Settings, "music+");
 #if !BROWSER
-        if (ui.Button("quit", new(284, 12, 26, 24), "", "exit", Ui.Grey)) quit = true;
+        if (ui.Button("quit", new(284, 12, 26, 24), "", "exit", Ui.Grey)) Leave(true);
 #endif
         Purse(24, 26);
         if (me.Best > 0) kit.Text($"Best climb: floor {me.Best}", 160, 546, 14, Kit.Cream, small: true, outline: 1);
     }
+
+    void Leave(bool ask) { leaving = ask; ui.Open(ask ? "stay" : "play"); }
+
+    /// <summary>Close at the next frame, saving on the way out.</summary>
+    public void Close() => quit = true;
 
     void Open(Screen next, string first) { behind = screen; Go(next, first); }
 

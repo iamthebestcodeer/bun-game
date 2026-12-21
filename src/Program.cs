@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Raylib_cs;
 using static Raylib_cs.Raylib;
 
@@ -29,6 +30,11 @@ UnloadImage(icon);
 #endif
 InitAudioDevice();
 var app = new App();
+#if !BROWSER
+// Logging out or being stopped by the system still saves the climb.
+using var stopped = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; app.Close(); });
+using var hungUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, c => { c.Cancel = true; app.Close(); });
+#endif
 #if BROWSER
 Browser.Draw = () =>
 {

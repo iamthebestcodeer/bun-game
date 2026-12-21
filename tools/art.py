@@ -671,6 +671,8 @@ def sheet():
     for k, s in enumerate(SKINS): bunny(k, s)
     save('logo.png', SPRITES.pop('logo').array())
     pack()
+    # Random dots the lava shader reads instead of working them out for every pixel.
+    Image.fromarray(np.random.default_rng(3).integers(0, 256, (256, 256), dtype=np.uint8)).save(OUT / 'grain.png')
 
 def job(task):
     kind, i = task

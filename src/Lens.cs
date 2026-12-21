@@ -10,12 +10,12 @@ sealed class Lens : IDisposable
 {
     const string Common = """
         #define PI 3.14159265
-        float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+        uniform sampler2D grain;
+        // One lookup in a sheet of random values. The hardware blends the four neighbours.
         float noise(vec2 p)
         {
             vec2 i = floor(p), f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+            return TEX(grain, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0).r;
         }
         """;
 #if BROWSER
@@ -59,7 +59,7 @@ sealed class Lens : IDisposable
             vec2 uv = fragTexCoord;
             float height = uv.y - lava;
             float haze = exp(-max(height, 0.0) * 9.0) * step(0.0, height + 0.02) * (1.0 - frost);
-            uv.x += (noise(vec2(uv.y * 34.0 - time * 3.4, uv.x * 9.0)) - 0.5) * 0.007 * haze;
+            if (haze > 0.004) uv.x += (noise(vec2(uv.y * 34.0 - time * 3.4, uv.x * 9.0)) - 0.5) * 0.007 * haze;
             vec2 away = (uv - 0.5) * vec2(aspect, 1.0);
             float far = dot(away, away);
             vec3 c;
@@ -70,7 +70,9 @@ sealed class Lens : IDisposable
             }
             else c = TEX(texture0, uv).rgb;
             c *= TEX(lights, uv).rgb * 1.5;
+            #ifndef PLAIN
             c += TEX(bloom, uv).rgb * 0.62;
+            #endif
             c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))) * vec3(0.72, 0.95, 1.22), frost * 0.22);
             c += frost * smoothstep(0.12, 0.42, far) * vec3(0.10, 0.22, 0.34);
             c += hurt * smoothstep(0.02, 0.4, far) * vec3(0.55, 0.03, 0.05);
@@ -92,7 +94,11 @@ sealed class Lens : IDisposable
             float d = fragTexCoord.y * size.y - 14.0 - wave;
             if (d < -1.2) discard;
             vec2 flow = vec2(p.x * 0.028 + sin(time * 0.3 + p.y * 0.01) * 0.6, d * 0.032 - time * 0.16);
+            #ifdef PLAIN
+            float n = noise(flow + noise(flow * 1.7 + time * 0.07) * 0.9);
+            #else
             float n = cells(flow + cells(flow * 1.7 + time * 0.07) * 0.9);
+            #endif
             float vein = 1.0 - smoothstep(0.0, 0.17, abs(n - 0.5));
             vec3 deep = mix(vec3(0.62, 0.05, 0.03), vec3(0.93, 0.22, 0.04), exp(-d * 0.013));
             vec3 hot = mix(deep, vec3(1.0, 0.66, 0.14), vein * (0.45 + 0.55 * exp(-d * 0.022)));
@@ -105,9 +111,9 @@ sealed class Lens : IDisposable
         }
         """;
 
-    sealed class Program(string source)
+    sealed class Program(string source, bool plain = false)
     {
-        public readonly Shader Shader = LoadShaderFromMemory(null!, Head + Common + "\n" + source);
+        public readonly Shader Shader = LoadShaderFromMemory(null!, Head + (plain ? "#define PLAIN\n" : "") + Common + "\n" + source);
         readonly Dictionary<string, int> places = [];
         int Place(string name)
         {
@@ -119,14 +125,18 @@ sealed class Lens : IDisposable
         public void Set(string name, Texture2D v) => SetShaderValueTexture(Shader, Place(name), v);
     }
 
-    readonly Program bright = new(Bright), blur = new(Blur), final = new(Final), molten = new(Molten);
+    readonly Program bright = new(Bright), blur = new(Blur), rich = new(Final), plain = new(Final, true), molten = new(Molten), simple = new(Molten, true);
+    readonly Texture2D grain = Kit.Surface("grain", true);
     RenderTexture2D scene, lights, glowA, glowB;
-    int width, height;
+    int width, height, detail, wide, tall;
     public float Hurt, Frost, Dim = 1;
 
-    public void Fit(int w, int h)
+    /// <summary>Match the screen. The scene itself can be smaller on low detail; the interface never is.</summary>
+    public (int Width, int Height) Fit(int w, int h, int level)
     {
-        if (w == width && h == height) return;
+        (wide, tall, detail) = (w, h, level);
+        if (level == 0) (w, h) = (Math.Max(8, w * 2 / 3), Math.Max(8, h * 2 / 3));
+        if (w == width && h == height) return (w, h);
         Release();
         (width, height) = (w, h);
         scene = Target(w, h);
@@ -134,6 +144,7 @@ sealed class Lens : IDisposable
         lights = Target(qw, qh);
         glowA = Target(qw, qh);
         glowB = Target(qw, qh);
+        return (w, h);
     }
 
     static RenderTexture2D Target(int w, int h)
@@ -160,36 +171,49 @@ sealed class Lens : IDisposable
     public void Bloom()
     {
         int w = glowA.Texture.Width, h = glowA.Texture.Height;
-        void Pass(RenderTexture2D to, Texture2D from, Program with, Action set)
-        {
-            BeginTextureMode(to);
-            BeginShaderMode(with.Shader);
-            set();
-            Copy(from, w, h);
-            EndShaderMode();
-            EndTextureMode();
-        }
-        Pass(glowA, scene.Texture, bright, () => bright.Set("lights", lights.Texture));
-        Pass(glowB, glowA.Texture, blur, () => blur.Set("stride", new Vector2(1.6f / w, 0)));
-        Pass(glowA, glowB.Texture, blur, () => blur.Set("stride", new Vector2(0, 1.6f / h)));
-        Pass(glowB, glowA.Texture, blur, () => blur.Set("stride", new Vector2(3.4f / w, 0)));
-        Pass(glowA, glowB.Texture, blur, () => blur.Set("stride", new Vector2(0, 3.4f / h)));
+        BeginTextureMode(glowA);
+        BeginShaderMode(bright.Shader);
+        Rlgl.DisableColorBlend();
+        bright.Set("lights", lights.Texture);
+        Copy(scene.Texture, w, h);
+        EndShaderMode();
+        EndTextureMode();
+        Smear(glowB, glowA, new(1.6f / w, 0));
+        Smear(glowA, glowB, new(0, 1.6f / h));
+        Smear(glowB, glowA, new(3.4f / w, 0));
+        Smear(glowA, glowB, new(0, 3.4f / h));
+        Rlgl.EnableColorBlend();
+    }
+
+    void Smear(RenderTexture2D to, RenderTexture2D from, Vector2 stride)
+    {
+        BeginTextureMode(to);
+        BeginShaderMode(blur.Shader);
+        blur.Set("stride", stride);
+        Copy(from.Texture, to.Texture.Width, to.Texture.Height);
+        EndShaderMode();
+        EndTextureMode();
     }
 
     /// <summary>Lava is the height of its surface on screen, from 0 at the bottom to 1 at the top.</summary>
     public void Present(float time, float lava)
     {
+        var final = detail == 2 ? rich : plain;
         BeginShaderMode(final.Shader);
+        // The picture is opaque, so there is nothing behind it worth reading back.
+        Rlgl.DisableColorBlend();
+        final.Set("grain", grain);
         final.Set("lights", lights.Texture);
-        final.Set("bloom", glowA.Texture);
+        if (detail == 2) final.Set("bloom", glowA.Texture);
         final.Set("time", time % 1000);
         final.Set("lava", lava);
         final.Set("hurt", Hurt);
         final.Set("frost", Frost);
         final.Set("aspect", width / (float)height);
         final.Set("dim", Dim);
-        Copy(scene.Texture, width, height);
+        Copy(scene.Texture, wide, tall);
         EndShaderMode();
+        Rlgl.EnableColorBlend();
     }
 
     /// <summary>Molten rock from its surface downward. Extra room above the surface holds the waves.</summary>
@@ -197,7 +221,9 @@ sealed class Lens : IDisposable
     {
         if (surface - 14 > bottom) return;
         var box = new Rectangle(left, surface - 14, right - left, bottom - surface + 14);
+        var molten = detail == 2 ? this.molten : simple;
         BeginShaderMode(molten.Shader);
+        molten.Set("grain", grain);
         molten.Set("size", new Vector2(box.Width, box.Height));
         molten.Set("origin", new Vector2(left, worldY % 4000));
         molten.Set("time", time % 1000);
@@ -215,6 +241,7 @@ sealed class Lens : IDisposable
     public void Dispose()
     {
         Release();
-        foreach (var p in new[] { bright, blur, final, molten }) UnloadShader(p.Shader);
+        foreach (var p in new[] { bright, blur, rich, plain, molten, simple }) UnloadShader(p.Shader);
+        UnloadTexture(grain);
     }
 }

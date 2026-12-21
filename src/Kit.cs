@@ -13,7 +13,9 @@ sealed class Kit : IDisposable
     readonly Dictionary<string, Sprite> sprites = [];
     readonly Texture2D atlas;
     public readonly Texture2D Logo, Blank;
-    readonly Font display, body;
+    readonly Type type = new();
+    /// <summary>The everyday sprites, looked up once.</summary>
+    public readonly Sprite Halo, Dot, Star, Strip;
 
     public Kit()
     {
@@ -28,20 +30,12 @@ sealed class Kit : IDisposable
         var image = GenImageColor(1, 1, Color.White);
         Blank = LoadTextureFromImage(image);
         UnloadImage(image);
-        display = Face("Lilita");
-        body = Face("Outfit");
+        (Halo, Dot, Star, Strip) = (sprites["glow"], sprites["dot"], sprites["star"], sprites["line"]);
+        // Plain shapes borrow a white patch of the sheet, so they join the same batch as the sprites.
+        SetShapesTexture(atlas, new(Dot.Source.X + Dot.Source.Width / 2 - 1, Dot.Source.Y + Dot.Source.Height / 2 - 1, 2, 2));
     }
 
     static string LoadFileText_(string path) => File.ReadAllText(path);
-
-    static Font Face(string name)
-    {
-        // Latin letters plus the few extras the menus use.
-        var font = LoadFontEx($"assets/{name}.ttf", 88, [.. Enumerable.Range(32, 95), 'é', '×', '•', '–'], 99);
-        GenTextureMipmaps(ref font.Texture);
-        SetTextureFilter(font.Texture, TextureFilter.Trilinear);
-        return font;
-    }
 
     public static Texture2D Surface(string name, bool repeat)
     {
@@ -64,6 +58,12 @@ sealed class Kit : IDisposable
     }
     public void Draw(string name, Vector2 at, float scale = 1, float degrees = 0, float alpha = 1) =>
         Draw(sprites[name], at, new(.5f), new(scale), degrees, Fade(Color.White, alpha));
+    public void Draw(in Sprite s, Vector2 at, float scale = 1, float degrees = 0, float alpha = 1) =>
+        Draw(s, at, new(.5f), new(scale), degrees, Fade(Color.White, alpha));
+    public void Put(in Sprite s, Vector2 at, Vector2 anchor, Vector2 scale, float degrees = 0, float alpha = 1) =>
+        Draw(s, at, anchor, scale, degrees, Fade(Color.White, alpha));
+    public void Tint(in Sprite s, Vector2 at, float scale, Color color, float degrees = 0) =>
+        Draw(s, at, new(.5f), new(scale), degrees, color);
     public void Put(string name, Vector2 at, Vector2 anchor, Vector2 scale, float degrees = 0, float alpha = 1) =>
         Draw(sprites[name], at, anchor, scale, degrees, Fade(Color.White, alpha));
     public void Tint(string name, Vector2 at, float scale, Color color, float degrees = 0) =>
@@ -79,16 +79,16 @@ sealed class Kit : IDisposable
 
     /// <summary>A soft additive light. Call between BeginBlendMode(Additive) and EndBlendMode.</summary>
     public void Glow(Vector2 at, float radius, Color color, float strength = 1) =>
-        Draw(sprites["glow"], at, new(.5f), new(radius / 16), 0, Fade(color, Math.Clamp(strength, 0, 1)));
+        Draw(Halo, at, new(.5f), new(radius / 16), 0, Fade(color, Math.Clamp(strength, 0, 1)));
 
     /// <summary>
     /// Bend a strip of the atlas along a path. The strip runs across the body, so outline, highlight
     /// and shading all follow the curve in a single draw call.
     /// </summary>
-    public void Ribbon(string strip, ReadOnlySpan<Vector2> path, float width, float alpha = 1, Color? color = null, bool repeat = false)
+    public void Ribbon(in Sprite strip, ReadOnlySpan<Vector2> path, float width, float alpha = 1, Color? color = null, bool repeat = false)
     {
         if (path.Length < 2) return;
-        var s = sprites[strip].Source;
+        var s = strip.Source;
         float u0 = s.X / atlas.Width, u1 = (s.X + s.Width) / atlas.Width, v = (s.Y + s.Height / 2) / atlas.Height, reach = repeat ? (s.Height / 2 - 2) / atlas.Height : 0;
         Rlgl.SetTexture(atlas.Id);
         Rlgl.Begin(DrawMode.Quads);
@@ -117,7 +117,7 @@ sealed class Kit : IDisposable
     }
 
     /// <summary>A line with soft edges. Render textures have no multisampling, so plain lines look jagged.</summary>
-    public void Line(Vector2 a, Vector2 b, float width, Color color) => Ribbon("line", [a, b], width * 1.35f, 1, color);
+    public void Line(Vector2 a, Vector2 b, float width, Color color) => Ribbon(Strip, [a, b], width * 1.35f, 1, color);
 
     /// <summary>A repeating surface whose top and bottom edges can fade, so areas melt into each other.</summary>
     public static void Tile(Texture2D tex, float left, float right, float top, float bottom, float tile, float scroll,
@@ -145,24 +145,20 @@ sealed class Kit : IDisposable
         Rlgl.SetTexture(0);
     }
 
-    public Vector2 Measure(string text, float size, bool small = false) => MeasureTextEx(small ? body : display, text, size, 0);
+    public float Measure(ReadOnlySpan<char> text, float size, bool small = false) => type.Width(text, size, small);
 
     /// <summary>Text centred on a point, or aligned to it: 0 left, .5 centre, 1 right.</summary>
-    public void Text(string text, float x, float y, float size, Color color, float align = .5f, bool small = false, float outline = 0)
+    public void Text(ReadOnlySpan<char> text, float x, float y, float size, Color color, float align = .5f, bool small = false, float outline = 0) =>
+        type.Draw(text, new(x - type.Width(text, size, small) * align, y - size / 2), size, color, Fade(Ink, color.A / 255f), outline, small);
+
+    /// <summary>A number, written without making a string for it.</summary>
+    public void Number(int value, float x, float y, float size, Color color, float align = .5f, float outline = 0, char before = '\0')
     {
-        var font = small ? body : display;
-        var dim = MeasureTextEx(font, text, size, 0);
-        var at = new Vector2(x - dim.X * align, y - dim.Y / 2);
-        if (outline > 0)
-        {
-            var ink = Fade(Ink, color.A / 255f);
-            for (int i = 0; i < 8; i++)
-            {
-                var (sin, cos) = MathF.SinCos(i * MathF.PI / 4);
-                DrawTextEx(font, text, at + new Vector2(cos, sin + (i is > 0 and < 4 ? .55f : 0)) * outline, size, 0, ink);
-            }
-        }
-        DrawTextEx(font, text, at, size, 0, color);
+        Span<char> text = stackalloc char[16];
+        int from = before == '\0' ? 0 : 1;
+        text[0] = before;
+        value.TryFormat(text[from..], out int used, default, CultureInfo.InvariantCulture);
+        Text(text[..(from + used)], x, y, size, color, align, outline: outline);
     }
 
     public static Color Mix(Color a, Color b, float t) => new(
@@ -173,7 +169,6 @@ sealed class Kit : IDisposable
         UnloadTexture(atlas);
         UnloadTexture(Logo);
         UnloadTexture(Blank);
-        UnloadFont(display);
-        UnloadFont(body);
+        type.Dispose();
     }
 }

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 /// <summary>Everything that outlives a run.</summary>
 sealed class Profile
 {
-    public int Best, Carrots, Skin, Song, Music = 8, Sounds = 8, Shake = 2;
+    public int Best, Carrots, Skin, Song, Music = 8, Sounds = 8, Shake = 2, Detail = 2;
     public bool Muted, Fullscreen, Effects = true, Surfaced;
     public List<int> Skins = [0];
     public int[] Perks = new int[4];
@@ -78,6 +78,9 @@ sealed class Profile
         DailyDay ??= "";
         (Best, Carrots) = (Math.Max(0, Best), Math.Max(0, Carrots));
         (Music, Sounds, Shake) = (Math.Clamp(Music, 0, 10), Math.Clamp(Sounds, 0, 10), Math.Clamp(Shake, 0, 2));
+        // Earlier saves only had lighting on or off.
+        Detail = Effects ? Math.Clamp(Detail, 0, 2) : 0;
+        Effects = true;
         if (Run != null && !Run.Valid()) Run = null;
         return this;
     }
@@ -164,14 +167,16 @@ static class Feats
     ];
 
     /// <summary>Award anything newly finished. Rewards are paid once.</summary>
-    public static IEnumerable<Feat> Check(Profile p, RunState? run)
+    public static Feat[] Check(Profile p, RunState? run)
     {
+        List<Feat>? done = null;
         foreach (var feat in All)
         {
             if (p.Feats.Contains(feat.Id) || feat.Progress(p, run) < feat.Goal) continue;
             p.Feats.Add(feat.Id);
             p.Carrots += feat.Reward;
-            yield return feat;
+            (done ??= []).Add(feat);
         }
+        return done == null ? [] : [.. done];
     }
 }

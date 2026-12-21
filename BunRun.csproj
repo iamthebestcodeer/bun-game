@@ -6,13 +6,15 @@
     <Nullable>enable</Nullable>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- The browser build has its own project in Web. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);Web/**;dist/**</DefaultItemExcludes>
     <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
-    <GameAsset Include="assets/**/*.ogg;assets/**/*.png;assets/*.ttf;assets/**/*.txt" />
+    <GameAsset Include="assets/**/*.ogg;assets/**/*.png;assets/**/*.txt" />
     <Content Include="@(GameAsset)" Link="%(Identity)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

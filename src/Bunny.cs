@@ -10,6 +10,8 @@ sealed class Bunny(Kit kit)
 {
     readonly Vector2[] trail = new Vector2[128];
     readonly Vector2[] path = new Vector2[30];
+    readonly Kit.Sprite[] ears = Each(kit, "ear"), bodies = Each(kit, "body"), rears = Each(kit, "rear"), heads = Each(kit, "head"), skins = Each(kit, "skin");
+    readonly Kit.Sprite eye = kit["eye"], pupil = kit["pupil"], shut = kit["blink"], crown = kit["crown"], leaf = kit["leaf"];
     int length;
     float squash, squashSpeed, ear, earSpeed, blink = 2, look;
     Phase last = Phase.Drop;
@@ -46,6 +48,8 @@ sealed class Bunny(Kit kit)
         look = Sin(time * .9f) > .6f ? 1 : 0;
     }
 
+    static Kit.Sprite[] Each(Kit kit, string part) => [.. Enumerable.Range(0, Burrow.Skins.Length).Select(i => kit[part + i])];
+
     static float Degrees(float r) => r * 180 / PI;
 
     public void Draw(Climb g, Vector2 feet, int skin, float time)
@@ -74,19 +78,19 @@ sealed class Bunny(Kit kit)
         for (int i = 0; i < 2; i++)
         {
             float tilt = (i == 0 ? -20 : 4) + ear * (i == 0 ? 1 : .8f) + Sin(time * 2.1f + i) * 2 + (scared ? -34 : 0);
-            kit.Put($"ear{skin}", P(i == 0 ? -2 : 5, -24), new(.5f, .9f), new Vector2(facing * .92f, 1) * size, facing * (tilt + lean), alpha);
+            kit.Put(ears[skin], P(i == 0 ? -2 : 5, -24), new(.5f, .9f), new Vector2(facing * .92f, 1) * size, facing * (tilt + lean), alpha);
         }
-        kit.Put($"body{skin}", feet, new(.46f, 37.6f / 40), scale, lean, alpha);
+        kit.Put(bodies[skin], feet, new(.46f, 37.6f / 40), scale, lean, alpha);
         for (int i = 0; i < 2; i++)
         {
             var at = P(i == 0 ? 8.5f : 16.5f, -16.5f);
-            if (blink < 0 && !scared) { kit.Put("blink", at, new(.5f), new Vector2(facing, 1) * size * .8f, 0, alpha); continue; }
+            if (blink < 0 && !scared) { kit.Put(shut, at, new(.5f), new Vector2(facing, 1) * size * .8f, 0, alpha); continue; }
             float big = (scared ? 1.12f : .95f) * size;
-            kit.Put("eye", at, new(.5f), new Vector2(i == 0 ? big : big * .86f, big), 0, alpha);
-            kit.Put("pupil", at + new Vector2(facing * (1.3f + look), scared ? 1.6f : look * -1.4f) * size, new(.5f), new Vector2(big) * (scared ? .7f : 1), 0, alpha);
+            kit.Put(eye, at, new(.5f), new Vector2(i == 0 ? big : big * .86f, big), 0, alpha);
+            kit.Put(pupil, at + new Vector2(facing * (1.3f + look), scared ? 1.6f : look * -1.4f) * size, new(.5f), new Vector2(big) * (scared ? .7f : 1), 0, alpha);
         }
-        if (skin == 7) kit.Put("crown", P(3, -30), new(.5f, .8f), new Vector2(facing, 1) * size * .8f, facing * (6 + ear * .3f), alpha);
-        if (skin == 3) kit.Put("leaf", P(2, -28), new(.5f, .95f), new Vector2(facing, 1) * size * .9f, facing * ear * .6f, alpha);
+        if (skin == 7) kit.Put(crown, P(3, -30), new(.5f, .8f), new Vector2(facing, 1) * size * .8f, facing * (6 + ear * .3f), alpha);
+        if (skin == 3) kit.Put(leaf, P(2, -28), new(.5f, .95f), new Vector2(facing, 1) * size * .9f, facing * ear * .6f, alpha);
     }
 
     void Fly(RunState s, Vector2 feet, int skin, float time, float alpha)
@@ -122,20 +126,20 @@ sealed class Bunny(Kit kit)
         for (int i = 1; i < n; i++) total += Vector2.Distance(path[i], path[i - 1]);
         float thin = 1 - Min(.3f, total / 520);
         float turn = Degrees(Atan2(dir.X, -dir.Y)), tail = Degrees(Atan2(back.X, -back.Y));
-        kit.Put($"rear{skin}", path[0], new(.5f, 7f / 32), new(thin), tail, alpha);
-        kit.Ribbon($"skin{skin}", path.AsSpan(0, n), 24 * thin, alpha);
+        kit.Put(rears[skin], path[0], new(.5f, 7f / 32), new(thin), tail, alpha);
+        kit.Ribbon(skins[skin], path.AsSpan(0, n), 24 * thin, alpha);
         var side = new Vector2(-dir.Y, dir.X);
         for (int i = -1; i <= 1; i += 2)
-            kit.Put($"ear{skin}", head + dir * 7 + side * i * 6, new(.5f, .9f), new(.95f), turn + i * (128 + 14 * Sin(time * 34 + i)), alpha);
-        kit.Put($"head{skin}", head, new(.5f, 21f / 40 + .16f), new(1), turn, alpha);
+            kit.Put(ears[skin], head + dir * 7 + side * i * 6, new(.5f, .9f), new(.95f), turn + i * (128 + 14 * Sin(time * 34 + i)), alpha);
+        kit.Put(heads[skin], head, new(.5f, 21f / 40 + .16f), new(1), turn, alpha);
         for (int i = -1; i <= 1; i += 2)
         {
             var at = head + dir * 13.5f + side * i * 5.4f;
-            kit.Put("eye", at, new(.5f), new(.82f), turn, alpha);
-            kit.Put("pupil", at + dir * 1.6f, new(.5f), new(.78f), 0, alpha);
+            kit.Put(eye, at, new(.5f), new(.82f), turn, alpha);
+            kit.Put(pupil, at + dir * 1.6f, new(.5f), new(.78f), 0, alpha);
         }
-        if (skin == 7) kit.Put("crown", head + dir * 20, new(.5f, .8f), new(.75f), turn, alpha);
-        if (skin == 3) kit.Put("leaf", head + dir * 19, new(.5f, .95f), new(.85f), turn, alpha);
+        if (skin == 7) kit.Put(crown, head + dir * 20, new(.5f, .8f), new(.75f), turn, alpha);
+        if (skin == 3) kit.Put(leaf, head + dir * 19, new(.5f, .95f), new(.85f), turn, alpha);
         Head = head + dir * 8;
     }
 }

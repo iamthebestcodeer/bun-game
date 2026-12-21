@@ -11,6 +11,8 @@
     <!-- raylib is linked with the Mono runtime's native build. -->
     <UseMonoRuntime>true</UseMonoRuntime>
     <WasmBuildNative>true</WasmBuildNative>
+    <!-- Compiled instead of interpreted: slow frames take a third of the time, for 10% more to download. -->
+    <RunAOTCompilation>true</RunAOTCompilation>
     <WasmAllowUndefinedSymbols>true</WasmAllowUndefinedSymbols>
     <EmccFlags>$(EmccFlags) -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB</EmccFlags>
     <!-- The bundled wasm-opt cannot process raylib 6 bulk-memory-opt metadata. -->
@@ -25,15 +27,18 @@
   <ItemGroup>
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
     <Compile Include="../src/**/*.cs" />
-    <GameAsset Include="../assets/**/*.ogg;../assets/**/*.png;../assets/*.ttf;../assets/**/*.txt" />
+    <GameAsset Include="../assets/**/*.ogg;../assets/**/*.png;../assets/**/*.txt" />
     <WasmFilesToIncludeInFileSystem Include="@(GameAsset->'assets/%(RecursiveDir)%(Filename)%(Extension)')" />
   </ItemGroup>
   <!-- The SDK registers files linked from outside wwwroot twice, so bring the shared assets in first. -->
   <Target Name="BringAssets" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets;ResolveStaticWebAssetsInputs">
+    <!-- Forget last time's copies while they are still there to be found, or a deleted asset breaks the build. -->
+    <ItemGroup>
+      <Content Remove="wwwroot/assets/**" />
+    </ItemGroup>
     <RemoveDir Directories="wwwroot/assets" />
     <Copy SourceFiles="@(GameAsset)" DestinationFiles="@(GameAsset->'wwwroot/assets/%(RecursiveDir)%(Filename)%(Extension)')" />
     <ItemGroup>
-      <Content Remove="wwwroot/assets/**" />
       <Content Include="wwwroot/assets/**" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

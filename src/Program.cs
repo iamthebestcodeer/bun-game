@@ -28,6 +28,15 @@ var icon = LoadImage("assets/icon.png");
 SetWindowIcon(icon);
 UnloadImage(icon);
 #endif
+#if !BROWSER
+if (args.Contains("--bake"))
+{
+    // Developer tool: --bake assets-folder redraws the letter sheet.
+    Type.Bake(args[Array.IndexOf(args, "--bake") + 1]);
+    CloseWindow();
+    return 0;
+}
+#endif
 InitAudioDevice();
 var app = new App();
 #if !BROWSER
@@ -50,7 +59,13 @@ if (shots >= 0) Capture(args[shots + 1]);
 else if (soak > 0) result = app.Soak(soak);
 else while (!WindowShouldClose() && !app.Closing) app.Frame(null);
 app.Dispose();
-if (IsAudioDeviceReady()) CloseAudioDevice();
+if (IsAudioDeviceReady())
+{
+    // A sound driver that has stalled never answers, and quitting must not wait for it.
+    var quiet = new Thread(CloseAudioDevice) { IsBackground = true };
+    quiet.Start();
+    quiet.Join(1000);
+}
 CloseWindow();
 if (result != 0) return result;
 
@@ -60,14 +75,17 @@ void Capture(string folder)
     SetMasterVolume(0);
     Directory.CreateDirectory(folder);
     int named = Array.IndexOf(args, "--screen");
-    app.Rehearse(Option("--at", 0), (uint)Option("--seed", 5), named < 0 ? Screen.Play : Enum.Parse<Screen>(args[named + 1], true));
+    app.Rehearse(Option("--at", 0), (uint)Option("--seed", 5), named < 0 ? Screen.Play : Enum.Parse<Screen>(args[named + 1], true), Option("--detail", 2));
     int frames = Option("--frames", 240), every = Option("--every", 60);
     var times = new List<double>();
+    int settled = 0;
     for (int i = 1; i <= frames; i++)
     {
         double before = GetTime();
+        Meter.Begin();
         app.Frame(null);
         times.Add((GetTime() - before) * 1000);
+        if (i == 60) settled = i;
         if (every == 0 || i % every != 0) continue;
         var image = LoadImageFromScreen();
         ExportImage(image, Path.Combine(folder, $"{i:0000}.png"));
@@ -75,6 +93,9 @@ void Capture(string folder)
     }
     times.Sort();
     Console.WriteLine($"{GetScreenWidth()}x{GetScreenHeight()}  median {times[times.Count / 2]:0.00} ms  p99 {times[times.Count * 99 / 100]:0.00} ms");
+    static string Middle(List<double> t) { t.Sort(); return t.Count == 0 ? "-" : $"{t[t.Count / 2]:0.000} (p99 {t[t.Count * 99 / 100]:0.000})"; }
+    var garbage = Meter.Garbage.Skip(settled).Order().ToList();
+    Console.WriteLine($"cpu {Middle(Meter.Work)}  with gpu {Middle(Meter.Whole)} ms  garbage {garbage.DefaultIfEmpty().Average():0} bytes a frame, {garbage.Count(g => g == 0) * 100 / Math.Max(1, garbage.Count)}% of frames make none");
 }
 #endif
 return 0;

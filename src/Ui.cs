@@ -92,7 +92,7 @@ sealed class Ui(Kit kit)
         if (label == "" && icon != null) kit.Draw("i_" + icon, new(cx, cy), Math.Min(1, box.Height / 34) * (1 + warm * .08f));
         else
         {
-            float w = kit.Measure(label, size).X, pad = icon == null ? 0 : size + 6, x = cx - (w + pad) / 2;
+            float w = kit.Measure(label, size), pad = icon == null ? 0 : size + 6, x = cx - (w + pad) / 2;
             float ty = note == null ? cy : cy - 6;
             if (icon != null) kit.Draw("i_" + icon, new(x + size / 2, ty), size / 21);
             kit.Text(label, x + pad, ty, size, Fade(Color.White, enabled ? 1 : .6f), 0, outline: 1.3f);

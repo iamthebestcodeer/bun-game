@@ -14,8 +14,10 @@ sealed class Sparks(Kit kit)
         public bool Light, Flip;
     }
     readonly Spark[] pool = new Spark[700];
+    readonly Kit.Sprite ring = kit["ring"], smoke = kit["smoke"];
     int count;
-    readonly Random random = new();
+    Random random = new();
+    public void Seed(int seed) => random = new(seed);
 
     float R(float a, float b) => a + (b - a) * random.NextSingle();
     public void Clear() => count = 0;
@@ -43,14 +45,14 @@ sealed class Sparks(Kit kit)
     }
 
     public void Ring(Vector2 at, float from, float to, float life, Color color) =>
-        Add(kit["ring"], at, default, life, from / 16, color, true, grow: (to - from) / 16 / life);
+        Add(ring, at, default, life, from / 16, color, true, grow: (to - from) / 16 / life);
 
     public void Puff(Vector2 at, int amount, float spread, Color color)
     {
         for (int i = 0; i < amount; i++)
         {
             float d = R(-1, 1);
-            Add(kit["smoke"], at + new Vector2(d * 8, -2), new(d * spread, R(-34, -4)), R(.25f, .5f), R(.22f, .42f), color, drag: 3, spin: R(-90, 90), grow: .7f, turn: R(0, 360));
+            Add(smoke, at + new Vector2(d * 8, -2), new(d * spread, R(-34, -4)), R(.25f, .5f), R(.22f, .42f), color, drag: 3, spin: R(-90, 90), grow: .7f, turn: R(0, 360));
         }
     }
 

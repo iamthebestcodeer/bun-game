@@ -20,10 +20,12 @@ sealed class Stage : IDisposable
 
     readonly Kit kit;
     readonly Lens lens = new();
+    readonly Art art;
     readonly Bunny bunny;
     readonly Sparks sparks;
     readonly Texture2D[] walls = new Texture2D[6], backs = new Texture2D[6], mids = new Texture2D[6];
-    readonly List<(string Text, Vector2 At, float Age, float Size, Color Color)> notes = [];
+    readonly List<(string Text, int Value, Vector2 At, float Age, float Size, Color Color)> notes = [];
+    readonly List<(Vector2 At, float Strength)> embers = [];
     float trauma, punch, frost, hurt, time, drip, wallBump;
     int landedRow = -1;
     float landedAge = 1;
@@ -33,17 +35,21 @@ sealed class Stage : IDisposable
     public Climb Game = new();
     public int Skin, Best;
     public float Shake = 1;
-    public bool Effects = true;
+    /// <summary>2 full, 1 without bloom, 0 for slow machines.</summary>
+    public int Detail = 2;
+    bool Lit => Detail > 0;
     /// <summary>How much of the scene shows behind a menu.</summary>
     public float Dim = 1;
     /// <summary>Seconds the action should pause for, so big hits land.</summary>
     public float Hold;
     public float Scale { get; private set; } = 1;
     public Bunny Rabbit => bunny;
+    public void Seed(int seed) => sparks.Seed(seed);
 
     public Stage(Kit kit)
     {
         this.kit = kit;
+        art = new(kit);
         bunny = new(kit);
         sparks = new(kit);
         for (int i = 0; i < 6; i++)
@@ -69,7 +75,8 @@ sealed class Stage : IDisposable
     public void Remember() => (previousFeet, previousCamera, previousLava) = (Game.S.Feet, Game.S.Camera, Game.S.Lava);
     public void Step() => bunny.Step(Game.S);
 
-    void Note(string text, Vector2 at, float size, Color color) => notes.Add((text, at, 0, size, color));
+    void Note(string text, Vector2 at, float size, Color color) => notes.Add((text, 0, at, 0, size, color));
+    void Note(int amount, Vector2 at, float size, Color color) => notes.Add(("", amount, at, 0, size, color));
 
     public void React(Happening h)
     {
@@ -103,7 +110,7 @@ sealed class Stage : IDisposable
                 var c = h.Kind == Ev.Gold ? Kit.Gold : new Color(255, 170, 70, 255);
                 sparks.Burst("star", at, h.Kind == Ev.Gold ? 14 : 6, 130, .5f, .4f, c, true, 60);
                 sparks.Ring(at, 5, 28, .25f, c);
-                Note($"+{h.Value}", at - new Vector2(0, 30), h.Kind == Ev.Gold ? 22 : 15, c);
+                Note(h.Value, at - new Vector2(0, 30), h.Kind == Ev.Gold ? 22 : 15, c);
                 break;
             case Ev.Power:
                 sparks.Burst("star", at, 18, 220, .7f, .55f, Kit.Sky, true, 0);
@@ -131,7 +138,7 @@ sealed class Stage : IDisposable
                 Hold = .025f;
                 sparks.Burst("star", at, 14, 330, .5f, .7f, Kit.Gold, true, 0);
                 sparks.Burst("chip", at, 10, 300, .7f, .6f, new(210, 120, 220, 255));
-                Note($"+{h.Value}", at, 20, Kit.Gold);
+                Note(h.Value, at, 20, Kit.Gold);
                 break;
             case Ev.Crack:
                 sparks.Burst("chip", at, 5, 60, .5f, .3f, Looks[3].Chip);
@@ -200,6 +207,7 @@ sealed class Stage : IDisposable
     public void Draw(int width, int height, float alpha, float dt, bool frozen)
     {
         if (!frozen) Animate(dt);
+        (width, height) = lens.Fit(width, height, Detail);
         var s = Game.S;
         camera = previousCamera + (s.Camera - previousCamera) * alpha;
         lavaY = previousLava + (s.Lava - previousLava) * alpha;
@@ -216,7 +224,6 @@ sealed class Stage : IDisposable
         float hw = width / zoom / 2 + 24, hh = height / zoom / 2 + 24;
         (left, right, top, bottom) = (160 - hw, 160 + hw, camera + 284 - hh, camera + 284 + hh);
 
-        lens.Fit(width, height);
         lens.Frost = frost;
         lens.Hurt = hurt * Shake;
         lens.Dim = Dim;
@@ -230,12 +237,12 @@ sealed class Stage : IDisposable
         quarter.Zoom /= 4;
         int biome = Tower.BiomeAt(s.Highest);
         float into = biome == 0 ? 1 : Math.Clamp((s.Highest - Tower.Biomes[biome].Start) / 5f, 0, 1);
-        lens.BeginLights(Effects ? Kit.Mix(Looks[Math.Max(0, biome - 1)].Ambient, Looks[biome].Ambient, into) : new(170, 170, 176, 255));
+        lens.BeginLights(Lit ? Kit.Mix(Looks[Math.Max(0, biome - 1)].Ambient, Looks[biome].Ambient, into) : new(170, 170, 176, 255));
         BeginMode2D(quarter);
-        if (Effects) Lights(feet, biome);
+        if (Lit) Lights(feet, biome);
         EndMode2D();
         lens.EndLights();
-        if (Effects) lens.Bloom();
+        if (Detail == 2) lens.Bloom();
         lens.Present(time, (bottom - 24 - lavaY) / (bottom - top - 48));
     }
 
@@ -260,11 +267,11 @@ sealed class Stage : IDisposable
         var s = Game.S;
         if (s.Phase == Phase.Rocket)
             for (int i = 0; i < 2; i++)
-                sparks.Add(kit["glow"], s.Feet + new Vector2(Sin(time * 90 + i) * 6, 14), new(Sin(time * 50 + i * 2) * 50, 240), .32f, .8f, i == 0 ? Fire : Kit.Gold, true, grow: -1.5f);
+                sparks.Add(kit.Halo, s.Feet + new Vector2(Sin(time * 90 + i) * 6, 14), new(Sin(time * 50 + i * 2) * 50, 240), .32f, .8f, i == 0 ? Fire : Kit.Gold, true, grow: -1.5f);
         if (s.Flow >= 10 && s.Phase is Phase.Jump && (drip -= dt) < 0)
         {
             drip = .018f;
-            sparks.Add(kit["glow"], s.Feet - new Vector2(Sin(time * 70) * 6, 8), new(0, 30), .35f, .35f + Game.Multiplier * .07f, Flame(Game.Multiplier), true, grow: -.8f);
+            sparks.Add(kit.Halo, s.Feet - new Vector2(Sin(time * 70) * 6, 8), new(0, 30), .35f, .35f + Game.Multiplier * .07f, Flame(Game.Multiplier), true, grow: -.8f);
         }
         if (s.Phase == Phase.Splash && s.Age is > .1f and < .9f && (drip -= dt) < 0)
         {
@@ -283,11 +290,12 @@ sealed class Stage : IDisposable
         {
             float y = Climb.RowY(f.Row);
             if (y < top - 50 || y > bottom + 150) continue;
-            if (f.Row == 0) { kit.Put("floor", new(160, y), new(.5f, 6f / 140), new(1)); Lesson(y + 74); continue; }
+            if (f.Row == 0) { kit.Put(art.Floor, new(160, y), new(.5f, 6f / 140), new(1)); Lesson(y + 74); continue; }
             Ledge(f, Lane.Left, y);
             Ledge(f, Lane.Right, y);
         }
         if (Best > 5 && Climb.RowY(Best) is var mark && mark > top - 30 && mark < bottom) Record(mark);
+        Embers();
         foreach (var f in s.Floors)
         {
             float y = Climb.RowY(f.Row);
@@ -304,7 +312,7 @@ sealed class Stage : IDisposable
             if (s.Shield)
             {
                 float wobble = 1 + .035f * Sin(time * 6);
-                kit.Put("bubble", feet - new Vector2(0, 14), new(.5f), new(.92f * wobble, .92f / wobble));
+                kit.Put(art.Bubble, feet - new Vector2(0, 14), new(.5f), new(.92f * wobble, .92f / wobble));
             }
         }
         BeginBlendMode(BlendMode.Additive);
@@ -318,8 +326,27 @@ sealed class Stage : IDisposable
         foreach (var n in notes)
         {
             float rise = 26 * (1 - Exp(-n.Age * 5)), pop = Min(1, n.Age * 9) * (1 + .35f * Exp(-n.Age * 12));
-            kit.Text(n.Text, Math.Clamp(n.At.X, 72, 248), n.At.Y - rise, n.Size * pop, Fade(n.Color, Min(1, (.95f - n.Age) * 4)), outline: 1.6f);
+            float x = Math.Clamp(n.At.X, 72, 248), y = n.At.Y - rise;
+            var color = Fade(n.Color, Min(1, (.95f - n.Age) * 4));
+            if (n.Value > 0) kit.Number(n.Value, x, y, n.Size * pop, color, outline: 1.6f, before: '+');
+            else kit.Text(n.Text, x, y, n.Size * pop, color, outline: 1.6f);
         }
+    }
+
+    /// <summary>Glows behind pickups and under hot ledges, together so the blend mode only changes once.</summary>
+    void Embers()
+    {
+        BeginBlendMode(BlendMode.Additive);
+        foreach (var (at, strength) in embers) kit.Draw(kit.Halo, at, new(.5f), new(3.4f, 1.4f), 0, Fade(Fire, strength));
+        embers.Clear();
+        foreach (var f in Game.S.Floors)
+        {
+            float y = Climb.RowY(f.Row);
+            if (y < top - 100 || y > bottom + 150) continue;
+            for (var side = Lane.Left; side <= Lane.Right; side++)
+                if (f.Item(side) > Item.Gold) kit.Glow(Game.ItemAt(f, side), 34, Kit.Sky, .45f + .2f * Sin(time * 5));
+        }
+        EndBlendMode();
     }
 
     void Backdrop()
@@ -337,11 +364,11 @@ sealed class Stage : IDisposable
         if (into < 1) Layer(biome - 1, 1);
         Layer(biome, into);
         // Slanted light from high above
-        if (biome is 0 or 2 or 5 && Effects)
+        if (biome is 0 or 2 or 5 && Lit)
         {
             BeginBlendMode(BlendMode.Additive);
             for (int i = 0; i < 3; i++)
-                kit.Draw(kit["glow"], new(110 + i * 55, camera + 150), new(.5f), new(2.6f + i, 30), 14 + i * 3 + Sin(time * .3f + i) * 2,
+                kit.Draw(kit.Halo, new(110 + i * 55, camera + 150), new(.5f), new(2.6f + i, 30), 14 + i * 3 + Sin(time * .3f + i) * 2,
                     Fade(Looks[biome].Glow, .085f + .03f * Sin(time * .7f + i * 2)));
             EndBlendMode();
         }
@@ -363,8 +390,12 @@ sealed class Stage : IDisposable
                 Kit.Tile(walls[i], lip - width, lip, t, b, tile, 0, false, A(t), A(b));
                 Kit.Tile(walls[i], 320 - lip, 320 - lip + width, t, b, tile, 297, true, A(t), A(b));
                 var deep = Looks[i].Deep;
-                foreach (var (x0, x1) in new[] { (left, lip - width + 1), (320 - lip + width - 1, right) })
+                Shade(left, lip - width + 1);
+                Shade(320 - lip + width - 1, right);
+                void Shade(float x0, float x1)
+                {
                     if (x1 > x0) DrawRectangleGradientV((int)Floor(x0), (int)Floor(t), (int)Ceiling(x1 - x0) + 1, (int)Ceiling(b - t) + 1, Fade(deep, A(t)), Fade(deep, A(b)));
+                }
             }
             Side(Max(end, top), i == 0 ? start : start - 150, 1, 1);
             if (i > 0) Side(start - 150, start, 1, 0);
@@ -372,8 +403,8 @@ sealed class Stage : IDisposable
         // Painted floor numbers
         int low = (int)((Climb.Ground - bottom) / Climb.Step), high = (int)((Climb.Ground - top) / Climb.Step) + 1;
         for (int row = Math.Max(10, low - low % 10); row <= high; row += 10)
-            foreach (float x in new[] { 18f, 302f })
-                kit.Text(row.ToString(), x, Climb.RowY(row) - 8, 17, Fade(Kit.Cream, .8f), outline: 1.5f);
+            for (float x = 18; x < 320; x += 284)
+                kit.Number(row, x, Climb.RowY(row) - 8, 17, Fade(Kit.Cream, .8f), outline: 1.5f);
     }
 
     void Lesson(float y)
@@ -417,33 +448,33 @@ sealed class Stage : IDisposable
         y += danger * danger * 1.4f * Sin(time * 67);
         var anchor = new Vector2(4f / 95, 9f / 38);
         var scale = new Vector2(dir * grow, 1);
-        string stone = LedgeName(f.Row, kind);
+        ref readonly var stone = ref kind == Kind.Brittle ? ref art.Brittle : ref art.Ledges[Tower.BiomeAt(f.Row) * 2 + f.Row % 2];
         float middle = edge + dir * Climb.LedgeWidth / 2;
         switch (kind)
         {
             case Kind.Spring:
                 float squash = landedRow == f.Row && landedAge < .6f ? Exp(-landedAge * 7) * Cos(landedAge * 30) * .42f : 0;
-                kit.Put("spring", new(middle, y + 38), new(.5f, 1), new Vector2(1 + squash * .4f, 1 - squash) * grow);
+                kit.Put(art.Spring, new(middle, y + 38), new(.5f, 1), new Vector2(1 + squash * .4f, 1 - squash) * grow);
                 return;
             case Kind.Glider:
                 float x = Game.GliderX(f);
-                for (int i = 0; i < 9; i++) kit.Draw(kit["dot"], new(80 + i * 20, y + 10), new(.5f), new(.09f), 0, Fade(Kit.Cream, .5f));
-                kit.Put("glider", new Vector2(x, y) + new Vector2(danger * Sin(time * 83), 0), new(.5f, 7f / 40), new(grow));
+                for (int i = 0; i < 9; i++) kit.Draw(kit.Dot, new(80 + i * 20, y + 10), new(.5f), new(.09f), 0, Fade(Kit.Cream, .5f));
+                kit.Put(art.Glider, new Vector2(x, y) + new Vector2(danger * Sin(time * 83), 0), new(.5f, 7f / 40), new(grow));
                 (middle, edge) = (x, x - dir * Climb.LedgeWidth / 2);
                 break;
             case Kind.Phase:
                 float solid = Game.Presence(f);
-                kit.Put("phase", new(edge, y), anchor, scale, 0, .16f + .84f * solid);
+                kit.Put(art.Phase, new(edge, y), anchor, scale, 0, .16f + .84f * solid);
                 break;
             case Kind.Spikes:
                 float up = Game.SpikeHeight(f), jitter = up is > 0 and < .5f ? Sin(time * 90) * .8f : 0;
-                for (int i = 0; i < 5; i++) kit.Put("spike", new(edge + dir * (11 + i * 16.2f) + jitter, y + 3 + (1 - up) * 23), new(.5f, 1), new(1));
+                for (int i = 0; i < 5; i++) kit.Put(art.Spike, new(edge + dir * (11 + i * 16.2f) + jitter, y + 3 + (1 - up) * 23), new(.5f, 1), new(1));
                 kit.Put(stone, new(edge, y), anchor, scale);
-                kit.Put("spikebase", new(edge, y), new(4f / 95, 3f / 14), scale);
+                kit.Put(art.Spikebase, new(edge, y), new(4f / 95, 3f / 14), scale);
                 break;
             default:
                 kit.Put(stone, new(edge, y), anchor, scale);
-                if (kind == Kind.Thorn) kit.Put("thorns", new(edge, y - 3), new(4f / 95, 20f / 34), new(dir * grow, 1));
+                if (kind == Kind.Thorn) kit.Put(art.Thorns, new(edge, y - 3), new(4f / 95, 20f / 34), new(dir * grow, 1));
                 break;
         }
         if (wear > 0) Cracks(f.Row, middle, y, dir, wear, danger);
@@ -475,23 +506,18 @@ sealed class Stage : IDisposable
             Crack(fork, fork + new Vector2(-turn * 4, 6), depth * 3 - 2);
         }
         if (heat <= 0) return;
-        BeginBlendMode(BlendMode.Additive);
-        kit.Draw(kit["glow"], new(middle, y + 8), new(.5f), new(3.4f, 1.4f), 0, Fade(Fire, heat * pulse * .5f));
-        EndBlendMode();
+        embers.Add((new(middle, y + 8), heat * pulse * .5f));
     }
 
     void Pickup(Item item, Vector2 at)
     {
         float sway = Sin(time * 2.6f + at.Y) * 9;
-        if (item == Item.Carrot) kit.Draw("carrot", at, .8f, 16 + sway);
-        else if (item == Item.Gold) kit.Draw("gold", at, 1 + .05f * Sin(time * 7), 16 + sway);
+        if (item == Item.Carrot) kit.Draw(art.Carrot, at, .8f, 16 + sway);
+        else if (item == Item.Gold) kit.Draw(art.Gold, at, 1 + .05f * Sin(time * 7), 16 + sway);
         else
         {
             float beat = 1 + .06f * Sin(time * 5);
-            BeginBlendMode(BlendMode.Additive);
-            kit.Glow(at, 34, Kit.Sky, .45f + .2f * Sin(time * 5));
-            EndBlendMode();
-            kit.Draw($"orb{(int)item}", at - new Vector2(0, 4), beat * .86f);
+            kit.Draw(art.Orbs[(int)item], at - new Vector2(0, 4), beat * .86f);
         }
     }
 
@@ -503,18 +529,18 @@ sealed class Stage : IDisposable
                 var p = Game.BatAt(f, time0(Game));
                 float flap = Sin(time * 21 + f.Row), lean = Cos(Game.Time * 2 + f.Offset) * 9;
                 for (int side = -1; side <= 1; side += 2)
-                    kit.Put("wing", p + new Vector2(side * 6, -1 - flap * 1.5f), new(.05f, .38f), new(side * (.82f + .2f * flap), .85f), side * flap * 34 + lean);
-                kit.Draw("bat", p - new Vector2(0, flap * 2.5f), .82f, lean);
+                    kit.Put(art.Wing, p + new Vector2(side * 6, -1 - flap * 1.5f), new(.05f, .38f), new(side * (.82f + .2f * flap), .85f), side * flap * 34 + lean);
+                kit.Draw(art.Bat, p - new Vector2(0, flap * 2.5f), .82f, lean);
                 break;
             case global::Foe.Ghost:
                 var (at, solid) = Game.GhostAt(f);
                 float side2 = at.X < 160 ? 1 : -1;
-                kit.Put("ghost", at, new(.5f), new Vector2(side2 * (1 + .05f * Sin(time * 5)), 1 - .05f * Sin(time * 5)) * (.6f + .24f * solid), Sin(time * 3 + f.Row) * 6, .1f + .85f * solid);
+                kit.Put(art.Ghost, at, new(.5f), new Vector2(side2 * (1 + .05f * Sin(time * 5)), 1 - .05f * Sin(time * 5)) * (.6f + .24f * solid), Sin(time * 3 + f.Row) * 6, .1f + .85f * solid);
                 break;
             case global::Foe.Spider:
                 var spider = Game.SpiderAt(f);
                 kit.Line(new(160, y - 190), spider - new Vector2(0, 8), 1.4f, Fade(Color.White, .55f));
-                kit.Draw("spider", spider, .78f, Sin(time * 3 + f.Row) * 5);
+                kit.Draw(art.Spider, spider, .78f, Sin(time * 3 + f.Row) * 5);
                 break;
             case global::Foe.Toad:
                 var (reach, puff) = Game.Toad(f);
@@ -524,27 +550,27 @@ sealed class Stage : IDisposable
                     float tip = tx + face * (14 + 164 * reach);
                     Span<Vector2> tongue = stackalloc Vector2[9];
                     for (int i = 0; i < 9; i++) tongue[i] = new(tx + face * 12 + (tip - tx - face * 12) * i / 8, y - 17 + Sin(i * 1.4f + time * 40) * 1.4f);
-                    kit.Ribbon("tongue", tongue, 11);
-                    kit.Tint("dot", new(tip, y - 17), .56f, Kit.Ink);
-                    kit.Tint("dot", new(tip, y - 17), .44f, new(255, 95, 134, 255));
+                    kit.Ribbon(art.Tongue, tongue, 11);
+                    kit.Tint(kit.Dot, new(tip, y - 17), .56f, Kit.Ink);
+                    kit.Tint(kit.Dot, new(tip, y - 17), .44f, new(255, 95, 134, 255));
                 }
                 float breathe = 1 + .03f * Sin(time * 3 + f.Row) + puff * .16f;
-                kit.Put(reach > 0 || puff > .8f ? "toadopen" : "toad", new(tx + Sin(time * 70) * puff * 1.6f, y + 1), new(.46f, .93f),
+                kit.Put(reach > 0 || puff > .8f ? art.Toadopen : art.Toad, new(tx + Sin(time * 70) * puff * 1.6f, y + 1), new(.46f, .93f),
                     new(face * .86f * breathe, .86f * (breathe - puff * .06f)));
                 break;
             case global::Foe.Icicle:
                 var ice = Game.IcicleAt(f);
                 bool loose = f.Trigger > 0 && ice.Y > y - 69;
                 float tremble = f.Trigger > 0 && !loose ? Sin(time * 95) * 1.7f : 0;
-                if (!loose || ice.Y < y + 60) for (int i = -1; i <= 1; i++) kit.Tint("dot", new(ice.X + i * 9, y - 71), .5f - Abs(i) * .1f, new(225, 243, 255, 255));
-                kit.Put("icicle", ice + new Vector2(tremble, -3), new(.5f, 0), new(.82f));
+                if (!loose || ice.Y < y + 60) for (int i = -1; i <= 1; i++) kit.Tint(kit.Dot, new(ice.X + i * 9, y - 71), .5f - Abs(i) * .1f, new(225, 243, 255, 255));
+                kit.Put(art.Icicle, ice + new Vector2(tremble, -3), new(.5f, 0), new(.82f));
                 break;
             case global::Foe.Wheel:
                 var hub = new Vector2(160, y - 36);
                 kit.Line(hub, Game.WheelAt(f, 3), 4.5f, Kit.Ink);
                 kit.Line(hub, Game.WheelAt(f, 3), 1.8f, new(150, 140, 170, 255));
-                kit.Draw("hub", hub, .8f, time * 90);
-                for (int i = 1; i <= 3; i++) kit.Draw("fireball", Game.WheelAt(f, i), .55f + .04f * i + .04f * Sin(time * 20 + i), time * 200);
+                kit.Draw(art.Hub, hub, .8f, time * 90);
+                for (int i = 1; i <= 3; i++) kit.Draw(art.Fireball, Game.WheelAt(f, i), .55f + .04f * i + .04f * Sin(time * 20 + i), time * 200);
                 break;
         }
         static float time0(Climb g) => g.Time;
@@ -573,10 +599,10 @@ sealed class Stage : IDisposable
             body[i] = new(root + (hinge.X + face * 10 - root) * t, hinge.Y - 9 + Sin(t * 9 - time * 13) * 7 * (1 - t));
         }
         // Flip the strip so his belly always faces down.
-        kit.Ribbon("scales", body, face > 0 ? 46 : -46, repeat: true);
+        kit.Ribbon(art.Scales, body, face > 0 ? 46 : -46, repeat: true);
         float open = s.Bite == Bite.Warn ? 14 + 3 * Sin(time * 40) : s.Bite == Bite.Strike ? 26 * Max(0, 1 - reach * reach) + 3 : 5;
-        kit.Put("gulpjaw", hinge + new Vector2(0, 2), new(10f / 96, 14f / 42), new(face, 1), face * open);
-        kit.Put("gulptop", hinge, new(10f / 104, 54f / 76), new(face, 1), -face * open * .7f);
+        kit.Put(art.Gulpjaw, hinge + new Vector2(0, 2), new(10f / 96, 14f / 42), new(face, 1), face * open);
+        kit.Put(art.Gulptop, hinge, new(10f / 104, 54f / 76), new(face, 1), -face * open * .7f);
     }
 
     void Motes()
@@ -592,10 +618,10 @@ sealed class Stage : IDisposable
             var at = new Vector2(50 + a * 220 + Sin(time * (.4f + c) + i) * 12, top + (wrap < 0 ? wrap + h : wrap));
             float twinkle = .5f + .5f * Sin(time * (1.4f + 2 * c) + i * 1.7f);
             var look = Looks[biome];
-            if (biome == 3) kit.Tint("dot", at, .05f + .07f * c, Fade(Color.White, .55f));
-            else if (biome == 4) kit.Tint("glow", at, .16f + .14f * c, Fade(Fire, .5f + .5f * twinkle));
-            else if (biome is 1 or 5) kit.Tint("star", at, .16f + .22f * c, Fade(look.Accent, twinkle * twinkle * .8f));
-            else kit.Tint("glow", at, .18f + .2f * c, Fade(look.Accent, twinkle * twinkle * .8f));
+            if (biome == 3) kit.Tint(kit.Dot, at, .05f + .07f * c, Fade(Color.White, .55f));
+            else if (biome == 4) kit.Tint(kit.Halo, at, .16f + .14f * c, Fade(Fire, .5f + .5f * twinkle));
+            else if (biome is 1 or 5) kit.Tint(kit.Star, at, .16f + .22f * c, Fade(look.Accent, twinkle * twinkle * .8f));
+            else kit.Tint(kit.Halo, at, .18f + .2f * c, Fade(look.Accent, twinkle * twinkle * .8f));
         }
         EndBlendMode();
     }
@@ -635,7 +661,7 @@ sealed class Stage : IDisposable
         if (biome == 4) for (int i = 0; i < 5; i++)
             {
                 float y = top + ((i * 150 - top) % (bottom - top) + (bottom - top)) % (bottom - top);
-                foreach (float x in new[] { 26f, 294f }) kit.Glow(new(x, y), 80, Fire, .4f + .15f * Sin(time * 3 + i));
+                for (float x = 26; x < 320; x += 268) kit.Glow(new(x, y), 80, Fire, .4f + .15f * Sin(time * 3 + i));
             }
         sparks.Draw(true);
     }
@@ -645,4 +671,18 @@ sealed class Stage : IDisposable
         lens.Dispose();
         foreach (var t in walls.Concat(backs).Concat(mids)) UnloadTexture(t);
     }
+}
+
+/// <summary>The world's sprites, looked up by name once at the start.</summary>
+sealed class Art(Kit kit)
+{
+    public readonly Kit.Sprite Bat = kit["bat"], Brittle = kit["brittle"], Bubble = kit["bubble"], Carrot = kit["carrot"],
+        Fireball = kit["fireball"], Floor = kit["floor"], Ghost = kit["ghost"], Glider = kit["glider"],
+        Gold = kit["gold"], Gulpjaw = kit["gulpjaw"], Gulptop = kit["gulptop"], Hub = kit["hub"],
+        Icicle = kit["icicle"], Phase = kit["phase"], Scales = kit["scales"], Spider = kit["spider"],
+        Spike = kit["spike"], Spikebase = kit["spikebase"], Spring = kit["spring"], Thorns = kit["thorns"],
+        Toad = kit["toad"], Toadopen = kit["toadopen"], Tongue = kit["tongue"], Wing = kit["wing"];
+    /// <summary>Two shapes for each area.</summary>
+    public readonly Kit.Sprite[] Ledges = [.. Enumerable.Range(0, 12).Select(i => kit[$"ledge{i / 2}{(i % 2 == 0 ? "a" : "b")}"])];
+    public readonly Kit.Sprite[] Orbs = [.. Enumerable.Range(0, (int)Item.Random).Select(i => i > (int)Item.Gold ? kit[$"orb{i}"] : default)];
 }

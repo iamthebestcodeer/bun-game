@@ -31,7 +31,7 @@ sealed class App : IDisposable
     bool leaving, stickHeld;
     public bool Rehearsing;
     Bot? driver;
-    int visits, driven;
+    int visits, driven, looked = -1;
     float ready;
 #if !BROWSER
     float fastFrames;
@@ -72,7 +72,7 @@ sealed class App : IDisposable
         audio.Volume = me.Muted ? 0 : me.Sounds / 8f;
         music.Volume = me.Muted ? 0 : me.Music / 8f;
         stage.Skin = me.Skin;
-        stage.Effects = me.Effects;
+        stage.Detail = me.Detail;
         stage.Best = me.Best;
     }
 
@@ -108,6 +108,7 @@ sealed class App : IDisposable
     void Enter()
     {
         stage.Begin(climb);
+        looked = -1;
         happened.Clear();
         accumulator = 0;
         slow = 1;
@@ -182,7 +183,7 @@ sealed class App : IDisposable
     public void Frame(Vector2? touch)
     {
         double now = GetTime();
-        float dt = driver != null ? 1 / 30f : (float)Math.Clamp(now - previous, 0, .1);
+        float dt = driver != null ? 1 / 30f : Rehearsing ? 1 / 60f : (float)Math.Clamp(now - previous, 0, .1);
         previous = now;
         clock += dt;
         screenAge += dt;
@@ -215,6 +216,7 @@ sealed class App : IDisposable
         }
         Toast(dt);
         EndMode2D();
+        Meter.Mark();
         EndDrawing();
 #if !BROWSER
         if (!Rehearsing) Pace(dt);
@@ -355,7 +357,10 @@ sealed class App : IDisposable
 #else
             const bool think = true;
 #endif
-            if (game == demo && think) pilot.Think();
+            if (game == demo && think)
+            {
+                if (Rehearsing) Meter.Skip(pilot); else pilot.Think();
+            }
             game.Update();
             stage.Step();
             if (happened.Count > 0)
@@ -396,7 +401,8 @@ sealed class App : IDisposable
     /// <summary>The first time something new comes into view, say what it does. Once, ever.</summary>
     void LookAhead()
     {
-        if (hintAge < 3.2f) return;
+        // Only worth another look when the view has moved on.
+        if (hintAge < 3.2f || climb.S.Highest == looked) return;
         for (int row = climb.S.Highest + 1; row <= climb.S.Highest + 3; row++)
         {
             if (climb.S.At(row) is not { } f) continue;
@@ -405,9 +411,11 @@ sealed class App : IDisposable
                 if ((me.Seen & 1ul << bit) != 0) continue;
                 me.Seen |= 1ul << bit;
                 (hint, hintAge) = (text, 0);
+                looked = -1;
                 return;
             }
         }
+        looked = climb.S.Highest;
         if (climb.S.Highest is >= 4 && (me.Seen & 1) == 0) { me.Seen |= 1; (hint, hintAge) = ("Ledges crumble under you. Keep moving!", 0); }
     }
 
@@ -477,20 +485,20 @@ sealed class App : IDisposable
         if (screen == Screen.Play && ready > 0)
         {
             float beat = ready * 2 % 1;
-            kit.Text(((int)Ceiling(ready * 2)).ToString(), 160, 250, 96 + 40 * beat * beat, Fade(Kit.Gold, Min(1, beat * 3)), outline: 4);
+            kit.Number((int)Ceiling(ready * 2), 160, 250, 96 + 40 * beat * beat, Fade(Kit.Gold, Min(1, beat * 3)), outline: 4);
         }
         float pop = s.Phase == Phase.Ready && s.Row == s.Highest ? Exp(-s.Age * 9) : 0;
-        kit.Text(s.Highest.ToString(), 160, 34, 46 + 7 * pop, Color.White, outline: 2.6f);
+        kit.Number(s.Highest, 160, 34, 46 + 7 * pop, Color.White, outline: 2.6f);
         if (s.Highest > me.Best && me.Best > 0 && !s.Daily) kit.Text("NEW BEST", 160, 61, 12, Kit.Gold, outline: 1.3f);
         else if (s.Daily) kit.Text("DAILY", 160, 61, 12, Kit.Sky, outline: 1.3f);
         kit.Draw("carrot", new(22, 28), .86f, 14);
-        kit.Text(s.Carrots.ToString(), 35, 27, 21, Color.White, 0, outline: 1.8f);
+        kit.Number(s.Carrots, 35, 27, 21, Color.White, 0, outline: 1.8f);
         int by = climb.Multiplier;
         if (by > 1)
         {
             float beat = 1 + .07f * Sin(clock * 11);
             var hot = by == 2 ? Ui.Orange : by == 3 ? new Color(255, 90, 170, 255) : Kit.Sky;
-            kit.Text($"×{by}", 24, 53, 21 * beat, hot, .5f, outline: 1.8f);
+            kit.Number(by, 24, 53, 21 * beat, hot, .5f, 1.8f, '×');
             kit.Text("FLOW", 38, 53, 11, hot, 0, outline: 1.2f);
         }
         kit.Draw("i_pause", new(298, 27), .85f);
@@ -503,7 +511,7 @@ sealed class App : IDisposable
             if (left <= 0 || (left < 1.2f && clock % .24f < .1f)) { if (left > 0) y += 34; return; }
             DrawCircleV(new(298, y), 15.5f, Fade(Kit.Ink, .7f));
             DrawRing(new(298, y), 12.5f, 15.5f, -90, -90 + 360 * Min(1, left / full), 28, Color.White);
-            kit.Draw($"orb{item}", new(298, y), .62f);
+            kit.Draw(item == (int)Item.Frost ? "orb5" : "orb6", new(298, y), .62f);
             y += 34;
         }
         Power((int)Item.Frost, s.FrostEnd, 4 + s.Perks[2]);
@@ -517,7 +525,7 @@ sealed class App : IDisposable
         {
             float show = Math.Clamp(Min(bannerAge * 5, (2.4f - bannerAge) * 3.5f), 0, 1), slide = (1 - show) * (bannerAge < 1 ? -46 : 46);
             float size = 31;
-            while (kit.Measure(banner, size).X > 268) size--;
+            while (kit.Measure(banner, size) > 268) size--;
             DrawRectangleGradientH(-20, 134, 180, 58, Fade(Kit.Ink, 0), Fade(Kit.Ink, .72f * show));
             DrawRectangleGradientH(160, 134, 180, 58, Fade(Kit.Ink, .72f * show), Fade(Kit.Ink, 0));
             kit.Text(banner, 160 + slide, 154, size, Fade(climb.Surging && banner.StartsWith("LAVA") ? Kit.Red : Kit.Gold, show), outline: 2);
@@ -526,8 +534,8 @@ sealed class App : IDisposable
         hintAge += dt;
         if (hintAge < 3.4f)
         {
-            float show = Math.Clamp(Min(hintAge * 6, (3.4f - hintAge) * 4), 0, 1), size = 14, w = kit.Measure(hint, size, true).X;
-            while (w > 220) w = kit.Measure(hint, --size, true).X;
+            float show = Math.Clamp(Min(hintAge * 6, (3.4f - hintAge) * 4), 0, 1), size = 14, w = kit.Measure(hint, size, true);
+            while (w > 220) w = kit.Measure(hint, --size, true);
             Ui.Pill(new(160 - w / 2 - 12, 72 - 10 * (1 - show), w + 24, 23), 13, Fade(Kit.Ink, .86f * show));
             kit.Text(hint, 160, 83.5f - 10 * (1 - show), size, Fade(Kit.Cream, show), small: true);
         }
@@ -550,7 +558,7 @@ sealed class App : IDisposable
         kit.Text(head, 80, y + 16, 15, Kit.Gold, 0);
         kit.Text(line, 80, y + 33, 11.5f, Kit.Cream, 0, small: true);
         if (reward == 0) return;
-        kit.Text($"+{reward}", 254, y + 23, 16, Color.White, 1, outline: 1.2f);
+        kit.Number(reward, 254, y + 23, 16, Color.White, 1, 1.2f, '+');
         kit.Draw("carrot", new(266, y + 23), .56f, 14);
     }
 
@@ -645,7 +653,7 @@ sealed class App : IDisposable
         Stat(188, 303, "Time", $"{(int)last.Seconds / 60}:{(int)last.Seconds % 60:00}");
         Stat(244, 303, "Best", Math.Max(last.OldBest, last.Best ? last.Floor : 0).ToString());
         string haul = $"+{(int)(last.Carrots * Math.Clamp((t - .5f) * 1.6f, 0, 1))}";
-        float left = 160 - (kit.Measure($"+{last.Carrots}", 25).X + 30) / 2;
+        float left = 160 - (kit.Measure($"+{last.Carrots}", 25) + 30) / 2;
         kit.Draw("carrot", new(left + 11, 353 + lift), .95f, 14);
         kit.Text(haul, left + 30, 352 + lift, 25, Kit.Gold, 0, outline: 1.8f);
         var next = Tower.Biomes.FirstOrDefault(b => b.Start > last.Floor);
@@ -780,14 +788,15 @@ sealed class App : IDisposable
         if (song != 0) music.Next(song);
         int shake = Dial("shake", "Screen shake", me.Shake switch { 0 => "Off", 1 => "Half", _ => "Full" });
         if (shake != 0) me.Shake = Math.Clamp(me.Shake + shake, 0, 2);
-        bool lighting = Toggle("effects", "Lighting and glow", me.Effects), mute = Toggle("mute", "Mute everything", me.Muted), full = false;
-        if (lighting) me.Effects = !me.Effects;
+        int detail = Dial("detail", "Graphics", me.Detail switch { 0 => "Low", 1 => "Medium", _ => "High" });
+        if (detail != 0) me.Detail = Math.Clamp(me.Detail + detail, 0, 2);
+        bool mute = Toggle("mute", "Mute everything", me.Muted), full = false;
         if (mute) me.Muted = !me.Muted;
 #if !BROWSER
         full = Toggle("full", "Fullscreen", me.Fullscreen);
         if (full) { me.Fullscreen = !me.Fullscreen; ToggleBorderlessWindowed(); }
 #endif
-        if (change != 0 || sounds != 0 || song != 0 || shake != 0 || lighting || mute || full) { Apply(); Save(); }
+        if (change != 0 || sounds != 0 || song != 0 || shake != 0 || detail != 0 || mute || full) { Apply(); Save(); }
         kit.Text("A / D or arrows jump.  W straight up.  S drop down.", 160, 466, 11.5f, Kit.Cream, small: true);
         kit.Text("P pause.  M mute.  B next song.  Gamepads work too.", 160, 484, 11.5f, Kit.Cream, small: true);
         kit.Text("Fonts: Lilita One and Outfit, SIL OFL.  Built with raylib.", 160, 524, 10, Fade(Kit.Cream, .55f), small: true);
@@ -805,9 +814,11 @@ sealed class App : IDisposable
     // ----- Automated captures (--shot) -----
 
     /// <summary>Let the bot play a real run from a chosen floor, for screenshots and frame timing.</summary>
-    public void Rehearse(int row, uint seed, Screen show)
+    public void Rehearse(int row, uint seed, Screen show, int detail = 2)
     {
+        stage.Detail = me.Detail = detail;
         Rehearsing = true;
+        stage.Seed((int)seed);
         me.Seen = show == Screen.Play ? me.Seen : ulong.MaxValue;
         if (show is Screen.Play or Screen.Paused)
         {

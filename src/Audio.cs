@@ -5,7 +5,7 @@ using static Raylib_cs.Raylib;
 /// <summary>Sound effects with several voices each, so quick repeats overlap instead of cutting off.</summary>
 sealed class Audio : IDisposable
 {
-    const int Voices = 3;
+    const int Voices = 5;
     static readonly string[] Names =
     [
         "jump", "land", "break", "crack", "spring", "carrot", "gold", "bubble", "rocket", "freeze", "magnet", "pop", "hit", "smash",
@@ -54,7 +54,7 @@ sealed class Audio : IDisposable
             // The hop climbs a scale with your flow, so a good run sounds like one.
             case Ev.Jump: Play("jump", .5f, (1 + Math.Min(g.S.Flow, 50) * .008f) * loose, x); break;
             case Ev.Land: Play("land", .6f, (h.Value == (int)Kind.Brittle ? 1.3f : 1) * loose, x); break;
-            case Ev.Break: Play("break", .6f * near, loose, x); break;
+            case Ev.Break: Play("break", .45f * near, loose, x); break;
             case Ev.Spring: Play("spring", .8f, loose, x); break;
             case Ev.Carrot:
                 carrots = sinceCarrot < 1.6f ? Math.Min(carrots + 1, 12) : 0;

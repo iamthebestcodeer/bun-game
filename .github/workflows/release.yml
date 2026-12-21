@@ -19,8 +19,8 @@ jobs:
             rid: win-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - name: Compile native game
@@ -31,27 +31,41 @@ jobs:
           test -s dist/BunRun/libraylib.so
           test -s dist/BunRun/assets/poster.png
           dist/BunRun/BunRun --test
-          cp README.md dist/BunRun/
-          tar -C dist --exclude='*.dbg' -czf BunRun-linux-x64.tar.gz BunRun
+          version=0.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          packaging/debian.sh "$version"
+          sudo apt-get install -y ./BunRun-linux-x64.deb
+          /usr/games/bunrun --test
+          sudo apt-get remove -y bunrun
       - name: Test and package Windows
         if: runner.os == 'Windows'
         run: |
           if (!(Test-Path dist/BunRun/raylib.dll) -or !(Test-Path dist/BunRun/assets/poster.png)) { throw 'Missing game assets' }
           ./dist/BunRun/BunRun.exe --test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item README.md dist/BunRun/
-          Remove-Item dist/BunRun/*.pdb -ErrorAction SilentlyContinue
-          Compress-Archive -Path dist/BunRun -DestinationPath BunRun-win-x64.zip
-      - uses: actions/upload-artifact@v4
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a semantic version' }
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup --version=6.4.3 -y --no-progress }
+          & $compiler "/DGameVersion=$version" packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $install = "$env:RUNNER_TEMP\BunRun"
+          $setup = Start-Process ./BunRun-win-x64-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`"" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw 'Installation failed' }
+          & "$install\BunRun.exe" --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $remove = Start-Process "$install\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$install\BunRun.exe")) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.rid }}
-          path: BunRun-${{ matrix.rid }}.*
+          path: BunRun-${{ matrix.rid }}*
           if-no-files-found: error
   browser:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet workload install wasm-tools
@@ -63,7 +77,7 @@ jobs:
           test -n "$(find _framework -name '*.wasm' -size +0c -print -quit)"
           cp "$GITHUB_WORKSPACE/assets/OFL.txt" .
           zip -qr "$GITHUB_WORKSPACE/BunRun-browser-wasm.zip" index.html main.js _framework OFL.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: browser-wasm
           path: BunRun-browser-wasm.zip
@@ -75,7 +89,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: packages
           merge-multiple: true
@@ -84,8 +98,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd packages
-          sha256sum BunRun-linux-x64.tar.gz BunRun-win-x64.zip BunRun-browser-wasm.zip > SHA256SUMS.txt
+          sha256sum BunRun-linux-x64.deb BunRun-win-x64-Setup.exe BunRun-browser-wasm.zip > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Run Bun Bun Run $GITHUB_REF_NAME" \
-            --notes "Extract the Windows or Linux x64 archive and launch BunRun. For WebAssembly, serve the extracted site over HTTP or HTTPS. Scores, music preferences, and unfinished climbs save locally. Press Space or tap to resume, or R to restart while paused." \
+            --notes "Windows x64: run BunRun-win-x64-Setup.exe. Debian/Ubuntu x64: install BunRun-linux-x64.deb using sudo apt install ./BunRun-linux-x64.deb. Launch Run Bun Bun Run from the apps menu. For WebAssembly, serve the extracted site over HTTP or HTTPS. Scores, music preferences, and unfinished climbs save locally. Press Space or tap to resume, or R to restart while paused." \
             BunRun-* SHA256SUMS.txt

@@ -4,9 +4,11 @@ A portrait arcade climber made with C#, raylib-cs and .NET 10 Native AOT. [Downl
 
 | Platform | How to run |
 | --- | --- |
-| Windows x64 | Extract the ZIP and run `BunRun.exe`. Keep the DLL and assets alongside it. |
-| Linux x64 | Extract the tarball and run `./BunRun` inside the extracted folder. Keep the shared library and assets alongside it. |
-| WebAssembly | Extract the browser ZIP and serve the whole folder on a static HTTP or HTTPS host. For local play run `python3 -m http.server 8080` there and open http://localhost:8080. Opening the HTML directly will not work. |
+| Windows x64 | Run [BunRun-win-x64-Setup.exe](https://github.com/iamthebestcodeer/bun-game/releases/latest/download/BunRun-win-x64-Setup.exe) and launch the game from the Start menu. The installer is unsigned. |
+| Debian 12+ / Ubuntu 22.04+ x64 | Download [BunRun-linux-x64.deb](https://github.com/iamthebestcodeer/bun-game/releases/latest/download/BunRun-linux-x64.deb), run `sudo apt install ./BunRun-linux-x64.deb`, then launch from the apps menu or run `/usr/games/bunrun`. |
+| WebAssembly | Extract the [browser ZIP](https://github.com/iamthebestcodeer/bun-game/releases/latest/download/BunRun-browser-wasm.zip) and serve the whole folder on a static HTTP or HTTPS host. For local play run `python3 -m http.server 8080` there and open http://localhost:8080. Opening the HTML directly will not work. |
+
+Remove the game from Windows Installed Apps or use `sudo apt remove bunrun` on Linux. Uninstalling keeps your local saves.
 
 ## Play
 
@@ -24,6 +26,7 @@ Press Space or Enter, or click the play button. Each press makes one jump. The f
 | Space / Enter / R | Start or replay from the menu |
 
 Pass moving bats and ghosts when they are on the other side. A hit knocks you down. A missed jump can land on a lower ledge. Each new floor earns two points, and climbing back up to a previous ledge earns no extra points.
+
 ## Saves
 
 Pausing, closing the desktop window, or leaving the browser tab saves your unfinished climb, best score and audio preferences. A saved climb opens paused. Press Space or tap to resume, or press R while paused for a fresh start. Falling into lava clears the unfinished run. The next levels beyond the saved section are randomly generated.
@@ -52,7 +55,7 @@ dotnet publish -c Release -r linux-x64 -o dist/BunRun
 
 For Windows use a Windows machine with the Visual Studio C++ desktop workload and run `dotnet publish -c Release -r win-x64 -o dist/BunRun`. For WebAssembly install `dotnet workload install wasm-tools`, then run `dotnet publish -c Release -r browser-wasm`. The static site is in `bin/Release/net10.0/browser-wasm/AppBundle`.
 
-Pushing a version tag such as `v1.0.0` runs the release workflow. It tests both native builds, packages the WebAssembly site, and publishes the three archives and a SHA-256 checksum file. A manual workflow run on a branch only builds the artifacts.
+Pushing a version tag such as `v1.0.0` runs the release workflow. It installs, tests and removes the Debian and Windows packages on clean runners, packages the WebAssembly site, and publishes the three downloads and a SHA-256 checksum file. A manual workflow run on a branch only builds the artifacts.
 
 The test runs a deterministic simulation without opening a window. The game uses a fixed 120 Hz simulation independent of drawing speed.
 

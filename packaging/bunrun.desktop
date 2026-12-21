@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Run Bun Bun Run
+Comment=Leap between crumbling ledges and escape rising lava
+Exec=/usr/games/bunrun
+Icon=bunrun
+Terminal=false
+Categories=Game;ArcadeGame;

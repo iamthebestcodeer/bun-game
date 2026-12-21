@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <AssemblyName>BunRun</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
+    <!-- raylib is linked with the Mono runtime's native build. -->
+    <UseMonoRuntime>true</UseMonoRuntime>
+    <WasmBuildNative>true</WasmBuildNative>
+    <WasmAllowUndefinedSymbols>true</WasmAllowUndefinedSymbols>
+    <EmccFlags>$(EmccFlags) -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB</EmccFlags>
+    <!-- The bundled wasm-opt cannot process raylib 6 bulk-memory-opt metadata. -->
+    <EmccLinkOptimizationFlag>-O0</EmccLinkOptimizationFlag>
+    <EmccCompileOptimizationFlag>-O2</EmccCompileOptimizationFlag>
+    <WasmNativeStrip>false</WasmNativeStrip>
+    <WasmEmitSymbolMap>false</WasmEmitSymbolMap>
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- Plain file names, so any static host can serve the folder. -->
+    <StaticWebAssetsFingerprintContent>false</StaticWebAssetsFingerprintContent>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Raylib-cs" Version="8.1.0" />
+    <Compile Include="../src/**/*.cs" />
+    <GameAsset Include="../assets/**/*.ogg;../assets/**/*.png;../assets/*.ttf;../assets/**/*.txt" />
+    <WasmFilesToIncludeInFileSystem Include="@(GameAsset->'assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+  </ItemGroup>
+  <!-- The SDK registers files linked from outside wwwroot twice, so bring the shared assets in first. -->
+  <Target Name="BringAssets" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets;ResolveStaticWebAssetsInputs">
+    <RemoveDir Directories="wwwroot/assets" />
+    <Copy SourceFiles="@(GameAsset)" DestinationFiles="@(GameAsset->'wwwroot/assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ItemGroup>
+      <Content Remove="wwwroot/assets/**" />
+      <Content Include="wwwroot/assets/**" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

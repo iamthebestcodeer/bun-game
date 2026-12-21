@@ -1,6 +1,6 @@
 # Run Bun Bun Run
 
-A two-lane arcade climber: hop up a collapsing shaft, dodge what lives in it, and stay ahead of the lava. Made with C#, raylib and .NET 10 Native AOT. [Download the latest release](https://github.com/iamthebestcodeer/bun-game/releases/latest). The desktop builds include the .NET runtime.
+A two-lane arcade climber: hop up a collapsing shaft, dodge what lives in it, and stay ahead of the lava. Made with C#, raylib and .NET 11 Native AOT. [Download the latest release](https://github.com/iamthebestcodeer/bun-game/releases/latest). The desktop builds include the .NET runtime.
 
 | Platform | How to run |
 | --- | --- |
@@ -46,7 +46,7 @@ The first launch reads your best score and settings from a version 1 save and le
 
 ## Build and test
 
-Use the .NET 10 SDK. On Linux install Clang and the Native AOT prerequisites.
+Use the .NET 11 SDK. On Linux install Clang and the Native AOT prerequisites.
 
 ```sh
 dotnet publish -c Release -r linux-x64 -o dist/BunRun
@@ -54,7 +54,7 @@ dotnet publish -c Release -r linux-x64 -o dist/BunRun
 ./dist/BunRun/BunRun
 ```
 
-For Windows use a Windows machine with the Visual Studio C++ desktop workload and run `dotnet publish -c Release -r win-x64 -o dist/BunRun`. For WebAssembly install `dotnet workload install wasm-tools`, then run `dotnet publish -c Release -r browser-wasm`. The static site is in `bin/Release/net10.0/browser-wasm/AppBundle`.
+For Windows use a Windows machine with the Visual Studio C++ desktop workload and run `dotnet publish -c Release -r win-x64 -o dist/BunRun`. For WebAssembly install `dotnet workload install wasm-tools`, then run `dotnet publish Web/BunRun.Web.csproj -c Release -o dist/web`. The static site is in `dist/web/wwwroot`.
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. It installs, tests and removes the Debian and Windows packages on clean runners, packages the WebAssembly site, and publishes the three downloads and a SHA-256 checksum file. A manual workflow run on a branch only builds the artifacts.
 

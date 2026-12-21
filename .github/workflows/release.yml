@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           test -s dist/BunRun/libraylib.so
-          test -s dist/BunRun/assets/poster.png
+          test -s dist/BunRun/assets/gfx/atlas.png
           dist/BunRun/BunRun --test
           version=0.0.0
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
@@ -40,7 +40,7 @@ jobs:
       - name: Test and package Windows
         if: runner.os == 'Windows'
         run: |
-          if (!(Test-Path dist/BunRun/raylib.dll) -or !(Test-Path dist/BunRun/assets/poster.png)) { throw 'Missing game assets' }
+          if (!(Test-Path dist/BunRun/raylib.dll) -or !(Test-Path dist/BunRun/assets/gfx/atlas.png)) { throw 'Missing game assets' }
           ./dist/BunRun/BunRun.exe --test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
@@ -101,5 +101,5 @@ jobs:
           sha256sum BunRun-linux-x64.deb BunRun-win-x64-Setup.exe BunRun-browser-wasm.zip > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Run Bun Bun Run $GITHUB_REF_NAME" \
-            --notes "Windows x64: run BunRun-win-x64-Setup.exe. Debian/Ubuntu x64: install BunRun-linux-x64.deb using sudo apt install ./BunRun-linux-x64.deb. Launch Run Bun Bun Run from the apps menu. For WebAssembly, serve the extracted site over HTTP or HTTPS. Scores, music preferences, and unfinished climbs save locally. Press Space or tap to resume, or R to restart while paused." \
+            --notes "Windows x64: run BunRun-win-x64-Setup.exe. Debian/Ubuntu x64: install BunRun-linux-x64.deb using sudo apt install ./BunRun-linux-x64.deb. Launch Run Bun Bun Run from the apps menu. For WebAssembly, serve the extracted site over HTTP or HTTPS. Progress, settings and unfinished climbs save locally. Best scores from version 1 carry over." \
             BunRun-* SHA256SUMS.txt

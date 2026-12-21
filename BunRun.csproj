@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <PublishAot Condition="'$(RuntimeIdentifier)' != 'browser-wasm'">true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <SelfContained>true</SelfContained>
@@ -23,11 +24,11 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
-    <GameAsset Include="assets/*.ogg;assets/*.png;assets/*.wav;assets/*.ttf;assets/*.txt" />
-    <Content Include="@(GameAsset)" CopyToOutputDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' != 'browser-wasm'" />
+    <GameAsset Include="assets/**/*.ogg;assets/**/*.png;assets/*.ttf;assets/**/*.txt" />
+    <Content Include="@(GameAsset)" Link="%(Identity)" CopyToOutputDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' != 'browser-wasm'" />
   </ItemGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <WasmExtraFilesToDeploy Include="Web/index.html;Web/main.js" TargetPath="%(Filename)%(Extension)" />
-    <WasmFilesToIncludeInFileSystem Include="@(GameAsset)" TargetPath="assets/%(Filename)%(Extension)" />
+    <WasmFilesToIncludeInFileSystem Include="@(GameAsset)" TargetPath="%(Identity)" />
   </ItemGroup>
 </Project>

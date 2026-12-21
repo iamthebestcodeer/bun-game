@@ -1,6 +1,6 @@
 # Run Bun Bun Run
 
-A portrait arcade climber made with C#, raylib-cs and .NET 10 Native AOT. [Download the latest release](https://github.com/iamthebestcodeer/bun-game/releases/latest). The desktop builds include the .NET runtime.
+A two-lane arcade climber: hop up a collapsing shaft, dodge what lives in it, and stay ahead of the lava. Made with C#, raylib and .NET 10 Native AOT. [Download the latest release](https://github.com/iamthebestcodeer/bun-game/releases/latest). The desktop builds include the .NET runtime.
 
 | Platform | How to run |
 | --- | --- |
@@ -12,36 +12,37 @@ Remove the game from Windows Installed Apps or use `sudo apt remove bunrun` on L
 
 ## Play
 
-Press Space or Enter, or click the play button. Each press makes one jump. The first two ledges are on the left. The lava starts rising after your first successful climb. Cracks spread across each ledge when you land. Watch for falling chips, glowing fractures and a shake just before it crumbles. Ledges last 1.5 seconds at first and 0.35 seconds from floor 106 onward. Lava climbs faster and enemies patrol more often as you climb. Jump before it vanishes. The starting floor stays solid.
+Each press is one jump to the next floor, on the side you choose. Ledges crack and crumble under you, so keep moving. They grow back a moment later.
 
 | Input | Action |
 | --- | --- |
-| A / Left or D / Right | Jump to the next level on that side |
-| Click the left or right half | Jump to that side |
+| A / Left, D / Right, or tap a side | Jump to that side |
 | W / Up / Space | Jump straight up |
-| S / Down | Drop through the current ledge |
+| S / Down | Drop through the ledge |
 | P / Esc | Pause or resume |
-| M | Toggle audio |
-| B | Cycle soundtracks |
-| Space / Enter / R | Start or replay from the menu |
+| R | Start over from the pause or results screen |
+| M / B | Mute / next song |
+| F11 | Fullscreen |
 
-Pass moving bats and ghosts when they are on the other side. A hit knocks you down. A missed jump can land on a lower ledge. Each new floor earns two points, and climbing back up to a previous ledge earns no extra points.
+Gamepads work too: stick, D-pad or shoulder buttons to jump, Start to pause.
+
+The shaft has six areas, each with its own ledges, monsters and music: Mossy Hollow, Ghostlight Caverns (floor 40), Glowcap Grotto (90), Frostfang Pass (150), Ember Forge (220) and the open sky at floor 300, which goes on forever. Gulp, a serpent, hunts you through some stretches.
+
+- **Flow:** jump again soon after landing to build a chain. Chains of 10, 25 and 50 floors make carrots worth 2, 3 and 4.
+- **Power-ups:** the bubble blocks one hit, even lava. The rocket smashes upward, freeze stops the lava and the magnet pulls in carrots.
+- **Burrow:** spend carrots on new rabbits and better power-ups.
+- **Daily climb:** one tower a day, the same for everyone, without upgrades.
+- **Feats:** 15 goals that pay out carrots.
 
 ## Saves
 
-Pausing, closing the desktop window, or leaving the browser tab saves your unfinished climb, best score and audio preferences. A saved climb opens paused. Press Space or tap to resume, or press R while paused for a fresh start. Falling into lava clears the unfinished run. The next levels beyond the saved section are randomly generated.
+Progress and unfinished climbs save on pause, when you quit and when a browser tab is hidden. Choose Continue on the title screen to pick up where you left off.
 
-- Linux uses `$XDG_DATA_HOME/BunRun/save-v1.json` (normally `~/.local/share/BunRun/save-v1.json`).
-- Windows uses `%LOCALAPPDATA%\BunRun\save-v1.json`.
-- Browsers use local storage under `bunrun.save.v1` for the current site. Clearing site data also clears progress. Allow storage and use the same browser profile, host and port to keep your save.
+- Linux: `$XDG_DATA_HOME/BunRun/save-v2.json` (normally `~/.local/share/BunRun/save-v2.json`)
+- Windows: `%LOCALAPPDATA%\BunRun\save-v2.json`
+- Browsers: local storage under `bunrun.save.v2`. Clearing site data clears progress.
 
-Desktop builds read the older `settings` file on first launch. Saves stay local and are separate on each device.
-
-Auto starts with Boardwalk and crossfades into Overdrive over three seconds starting at floor 32. Falling back does not reverse the music. A new run returns to Boardwalk.
-
-Press B at any time or click the song name on the title or results screen. The game saves your choice. Stampede uses swinging brass and clarinet, Boardwalk uses steel drums and guitar, and Overdrive uses fast synths and rock drums. Original restores the first synth soundtrack. Each track has a matching ghost-cave arrangement. Pause freezes playback. M toggles music and effects together.
-
-The three new scores were rendered offline using FluidSynth and TimGM6mb. Auto streams one Ogg file during steady play and two during crossfades.
+The first launch reads your best score and settings from a version 1 save and leaves that file alone. An unfinished version 1 climb can't be continued because the tower has changed. Saves stay on each device.
 
 ## Build and test
 
@@ -57,10 +58,21 @@ For Windows use a Windows machine with the Visual Studio C++ desktop workload an
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. It installs, tests and removes the Debian and Windows packages on clean runners, packages the WebAssembly site, and publishes the three downloads and a SHA-256 checksum file. A manual workflow run on a branch only builds the artifacts.
 
-The test runs a deterministic simulation without opening a window. The game uses a fixed 120 Hz simulation independent of drawing speed.
+The rules run at a fixed 120 Hz, independent of drawing speed.
 
-## Reference
+### Developer options
 
-The menu illustrations, cave textures, platforms and several sounds were adapted from the supplied sora.mp4. The character sprites, movement, effects and jump sound were recreated for this project. The footage leaves the exact rules unspecified. The opening uses a fixed sequence, then the game generates more floors indefinitely. Check rights to the supplied material before redistributing it.
+| Command | What it does |
+| --- | --- |
+| `BunRun --test` | Checks the rules, saves and climbability without a window |
+| `BunRun --tune` | Plays simulated climbs at five skill levels and prints how far each gets |
+| `BunRun --soak 6000` | A bot plays the whole game, menus included, for that many frames. Nothing is saved |
+| `BunRun --shot out --at 90` | Saves screenshots from floor 90 |
 
-Outfit is included under the SIL Open Font License in assets/OFL.txt. Raylib and Raylib-cs use the zlib license.
+The art, sounds and three of the songs are generated by code. `python3 tools/art.py` draws every image (pycairo, NumPy, SciPy, Pillow), `tools/icon.py` makes the app icon, `tools/sfx.py` makes the sounds (NumPy, SciPy, FFmpeg) and `tools/music.py` renders the songs (FluidSynth).
+
+## Credits
+
+All artwork and sound effects are original to this project. The music was arranged for it and rendered with FluidSynth and TimGM6mb. The idea came from a short AI-generated clip of a game that didn't exist.
+
+Lilita One and Outfit are included under the SIL Open Font License in assets/OFL.txt. Raylib and Raylib-cs use the zlib license.

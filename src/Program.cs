@@ -1,0 +1,74 @@
+using System.Numerics;
+using Raylib_cs;
+using static Raylib_cs.Raylib;
+
+if (args.Contains("--test")) return Checks.Run();
+if (args.Contains("--tune")) return Bot.Tune();
+
+#if BROWSER
+InitWindow(Browser.Width, Browser.Height, "Run Bun Bun Run");
+#else
+Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+SetTraceLogLevel(TraceLogLevel.Warning);
+SetConfigFlags(ConfigFlags.ResizableWindow | (args.Contains("--uncapped") ? 0 : ConfigFlags.VSyncHint));
+InitWindow(960, 720, "Run Bun Bun Run");
+int Option(string name, int fallback) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length && int.TryParse(args[i + 1], out int v) ? v : fallback;
+{
+    // Open tall enough to see far up the shaft, whatever the monitor.
+    int monitor = GetCurrentMonitor(), tall = (int)(GetMonitorHeight(monitor) * .84f), wide = Math.Min((int)(tall * 1.25f), (int)(GetMonitorWidth(monitor) * .92f));
+    (wide, tall) = (Option("--width", wide), Option("--height", tall));
+    if (tall > 200) SetWindowSize(wide, tall);
+    var corner = GetMonitorPosition(monitor);
+    SetWindowPosition((int)corner.X + (GetMonitorWidth(monitor) - wide) / 2, (int)corner.Y + (GetMonitorHeight(monitor) - tall) / 2);
+}
+SetWindowMinSize(240, 426);
+SetExitKey(KeyboardKey.Null);
+var icon = LoadImage("assets/icon.png");
+SetWindowIcon(icon);
+UnloadImage(icon);
+#endif
+InitAudioDevice();
+var app = new App();
+#if BROWSER
+Browser.Draw = () =>
+{
+    var tap = Browser.Pointer;
+    Browser.Pointer = null;
+    app.Frame(tap);
+};
+Browser.Save = app.Suspend;
+#else
+int soak = Option("--soak", 0), result = 0;
+int shots = Array.IndexOf(args, "--shot");
+if (shots >= 0) Capture(args[shots + 1]);
+else if (soak > 0) result = app.Soak(soak);
+else while (!WindowShouldClose() && !app.Closing) app.Frame(null);
+app.Dispose();
+if (IsAudioDeviceReady()) CloseAudioDevice();
+CloseWindow();
+if (result != 0) return result;
+
+// Developer tool: --shot folder --at floor --seed n --frames n --every n --screen name
+void Capture(string folder)
+{
+    SetMasterVolume(0);
+    Directory.CreateDirectory(folder);
+    int named = Array.IndexOf(args, "--screen");
+    app.Rehearse(Option("--at", 0), (uint)Option("--seed", 5), named < 0 ? Screen.Play : Enum.Parse<Screen>(args[named + 1], true));
+    int frames = Option("--frames", 240), every = Option("--every", 60);
+    var times = new List<double>();
+    for (int i = 1; i <= frames; i++)
+    {
+        double before = GetTime();
+        app.Frame(null);
+        times.Add((GetTime() - before) * 1000);
+        if (every == 0 || i % every != 0) continue;
+        var image = LoadImageFromScreen();
+        ExportImage(image, Path.Combine(folder, $"{i:0000}.png"));
+        UnloadImage(image);
+    }
+    times.Sort();
+    Console.WriteLine($"{GetScreenWidth()}x{GetScreenHeight()}  median {times[times.Count / 2]:0.00} ms  p99 {times[times.Count * 99 / 100]:0.00} ms");
+}
+#endif
+return 0;

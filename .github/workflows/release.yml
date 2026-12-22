@@ -77,10 +77,11 @@ jobs:
           test -n "$(find _framework -name '*.wasm' -size +0c -print -quit)"
           cp "$GITHUB_WORKSPACE/assets/OFL.txt" .
           zip -qr "$GITHUB_WORKSPACE/BunRun-browser-wasm.zip" index.html main.js _framework assets OFL.txt
+          cd "$GITHUB_WORKSPACE" && packaging/crazygames.sh dist/web/wwwroot
       - uses: actions/upload-artifact@v6
         with:
           name: browser-wasm
-          path: BunRun-browser-wasm.zip
+          path: BunRun-*.zip
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -98,8 +99,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd packages
-          sha256sum BunRun-linux-x64.deb BunRun-win-x64-Setup.exe BunRun-browser-wasm.zip > SHA256SUMS.txt
+          sha256sum BunRun-linux-x64.deb BunRun-win-x64-Setup.exe BunRun-browser-wasm.zip BunRun-crazygames.zip > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Run Bun Bun Run $GITHUB_REF_NAME" \
-            --notes "Windows x64: run BunRun-win-x64-Setup.exe. Debian/Ubuntu x64: install BunRun-linux-x64.deb using sudo apt install ./BunRun-linux-x64.deb. Launch Run Bun Bun Run from the apps menu. For WebAssembly, serve the extracted site over HTTP or HTTPS. Progress, settings and unfinished climbs save locally. Best scores from version 1 carry over." \
+            --notes "Windows x64: run BunRun-win-x64-Setup.exe. Debian/Ubuntu x64: install BunRun-linux-x64.deb using sudo apt install ./BunRun-linux-x64.deb. Launch Run Bun Bun Run from the apps menu. BunRun-crazygames.zip is for uploading to CrazyGames. For WebAssembly, serve the extracted site over HTTP or HTTPS. Progress, settings and unfinished climbs save locally. Best scores from version 1 carry over." \
             BunRun-* SHA256SUMS.txt

@@ -19,6 +19,9 @@
     <EmccLinkOptimizationFlag>-O0</EmccLinkOptimizationFlag>
     <EmccCompileOptimizationFlag>-O2</EmccCompileOptimizationFlag>
     <WasmNativeStrip>false</WasmNativeStrip>
+    <!-- So keep debugging data out in the first place: it doubles the download. -->
+    <WasmNativeDebugSymbols>false</WasmNativeDebugSymbols>
+    <EmccExtraLDFlags>$(EmccExtraLDFlags) -Wl,--strip-all</EmccExtraLDFlags>
     <WasmEmitSymbolMap>false</WasmEmitSymbolMap>
     <CompressionEnabled>false</CompressionEnabled>
     <!-- Plain file names, so any static host can serve the folder. -->
@@ -28,7 +31,10 @@
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
     <Compile Include="../src/**/*.cs" />
     <GameAsset Include="../assets/**/*.ogg;../assets/**/*.png;../assets/**/*.txt" />
-    <WasmFilesToIncludeInFileSystem Include="@(GameAsset->'assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <!-- main.js brings in the other songs once a climb has started. -->
+    <LaterAsset Include="../assets/*.ogg" Exclude="../assets/boardwalk.ogg" />
+    <FirstAsset Include="@(GameAsset)" Exclude="@(LaterAsset)" />
+    <WasmFilesToIncludeInFileSystem Include="@(FirstAsset->'assets/%(RecursiveDir)%(Filename)%(Extension)')" />
   </ItemGroup>
   <!-- The SDK registers files linked from outside wwwroot twice, so bring the shared assets in first. -->
   <Target Name="BringAssets" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets;ResolveStaticWebAssetsInputs">

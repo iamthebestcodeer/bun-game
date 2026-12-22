@@ -74,8 +74,10 @@ sealed class Lens : IDisposable
             c += TEX(bloom, uv).rgb * 0.62;
             #endif
             c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))) * vec3(0.72, 0.95, 1.22), frost * 0.22);
-            c += frost * smoothstep(0.12, 0.42, far) * vec3(0.10, 0.22, 0.34);
-            c += hurt * smoothstep(0.02, 0.4, far) * vec3(0.55, 0.03, 0.05);
+            // These frame the shaft. On a wide screen they must not flood the empty sides.
+            float frame = 1.0 - smoothstep(0.38, 0.62, abs(away.x));
+            c += frost * frame * smoothstep(0.12, 0.42, far) * vec3(0.10, 0.22, 0.34);
+            c += hurt * frame * smoothstep(0.02, 0.4, far) * vec3(0.55, 0.03, 0.05);
             c *= 1.0 - smoothstep(0.10, 0.62, (uv.y - 0.5) * (uv.y - 0.5) * 1.5) * 0.8;
             c = c / (1.0 + max(max(c.r, max(c.g, c.b)) - 1.0, 0.0) * 0.6);
             OUT = vec4(c * dim, 1.0);

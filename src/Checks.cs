@@ -44,8 +44,9 @@ static class Checks
         Endings();
         Saves();
         Rewards();
+        Maps();
         Climbable();
-        Console.WriteLine("Passed music, ledges, collisions, power-ups, hazards, endings, saves, rewards and climbability checks.");
+        Console.WriteLine("Passed music, ledges, collisions, power-ups, hazards, endings, saves, rewards, maps and climbability checks.");
         return 0;
     }
 
@@ -121,6 +122,32 @@ static class Checks
         miss.G.Move(Lane.Right);
         miss.Tick(100);
         Require(miss.G.S.Phase == Phase.Ready && miss.G.S.Row == 3 && miss.G.S.Highest == 3, "a missed jump lands on the ledge below");
+        // The same miss again, saved by pressing the side that does have a ledge.
+        miss = Plain(3);
+        miss.G.S.At(4)!.Right = Kind.None;
+        miss.G.Move(Lane.Right);
+        for (int i = 0; i < 100 && miss.G.S.Phase != Phase.Fall; i++) miss.Tick(1);
+        miss.Tick(8);
+        Require(!miss.G.CanClutch(Lane.Right) && miss.G.CanClutch(Lane.Left), "only a real ledge can be grabbed");
+        miss.G.Move(Lane.Left);
+        miss.Tick(40);
+        Require(miss.G.S.Phase == Phase.Ready && miss.G.S.Row == 4 && miss.Saw(Ev.Clutch) && !miss.G.S.Clutched, "a fall can be saved");
+        miss.G.S.At(4)!.Left = Kind.None;
+        miss.Tick(4);
+        miss.G.S.Clutched = true;
+        miss.G.S.At(4)!.Left = Kind.Solid;
+        Require(miss.G.S.Phase == Phase.Fall && !miss.G.CanClutch(Lane.Left), "but only once per fall");
+        foreach (bool late in new[] { false, true })
+        {
+            miss = Plain(3);
+            miss.G.S.At(4)!.Right = miss.G.S.At(3)!.Right = Kind.None;
+            miss.G.Move(Lane.Right);
+            for (int i = 0; i < 100 && miss.G.S.Phase != Phase.Fall; i++) miss.Tick(1);
+            if (late) miss.Tick(24); else miss.G.Move(Lane.Right);
+            Require(miss.G.S.Phase == Phase.Fall && !miss.G.CanClutch(Lane.Left), late ? "a slow press is too late" : "a wrong press wastes the try");
+        }
+        miss = Plain(3);
+        miss.Tick(5);
         miss.G.Drop();
         miss.Tick(5);
         Require(miss.G.S.Phase == Phase.Fall, "S drops through a ledge");
@@ -275,8 +302,9 @@ static class Checks
         Require(odd is { Best: 0, Carrots: 0, Skin: 0, Music: 10, Run: null } && odd.Perks.Length == 4 && odd.Skins.Contains(0), "damaged values are repaired");
         var a = new Climb();
         var b = new Climb();
-        a.Start(20261221);
-        b.Start(20261221);
+        var monday = new DateTime(2026, 12, 21);
+        a.Start(Courses.Seed(monday), null, true, Courses.On(monday));
+        b.Start(Courses.Seed(monday), null, true, Courses.On(monday));
         Require(a.S.Floors.Zip(b.S.Floors).All(p => p.First.Left == p.Second.Left && p.First.Foe == p.Second.Foe && p.First.Offset == p.Second.Offset), "a daily tower is the same for everyone");
     }
 
@@ -290,23 +318,63 @@ static class Checks
         Require(Feats.All.Select(f => f.Id).Distinct().Count() == Feats.All.Length && Burrow.Skins.Length == 8, "the shop is in order");
     }
 
+    static void Maps()
+    {
+        var week = Enumerable.Range(0, 7).Select(i => Courses.On(new DateTime(2026, 12, 21).AddDays(i))).ToList();
+        Require(week.Distinct().Count() == 7 && !week.Contains(0), "a week of daily climbs has seven different maps");
+        Require(Courses.On(new(2026, 12, 21)) == Courses.On(new(2026, 12, 28)) && Courses.Seed(new(2026, 12, 21)) != Courses.Seed(new(2026, 12, 28)), "a map comes back with a new layout");
+        foreach (var map in Courses.All)
+        {
+            Require(map.Zones[0].Start == 0 && map.Zones[^1] == new Zone(5, Tower.Surface) && map.Zones.Zip(map.Zones.Skip(1)).All(p => p.First.Start + 30 < p.Second.Start && p.First.Area != p.Second.Area), $"{map.Name} has its areas in order");
+            Require(map.Opening.Split(' ').Length < map.Zones[1].Start && map.Lairs.All(l => map.Zones.All(z => z.Start < l.From - 1 || z.Start > l.To)), $"{map.Name} leaves room for its opening and gates");
+        }
+        // Each map's own rule.
+        Rig On(Rule rule) { var r = Plain(20); r.G.S.Map = Array.FindIndex(Courses.All, c => c.Rule == rule); return r; }
+        float Dropped(Rule rule) { var r = On(rule); r.G.S.Floors.ForEach(f => f.Left = f.Right = Kind.None); float y = r.G.S.Feet.Y; r.Tick(30); return r.G.S.Feet.Y - y; }
+        Require(Dropped(Rule.Floaty) < Dropped(Rule.None) * .6f, "falls are floaty on the mushroom map");
+        var ice = On(Rule.Ice);
+        ice.Tick(60);
+        Require(ice.G.S.Feet.X is > 90 and < 100 && ice.G.S.Phase == Phase.Ready, "ice slides the rabbit");
+        for (int i = 0; i < 200 && ice.G.S.Phase == Phase.Ready; i++) { ice.G.S.At(20)!.LeftEnd = 0; ice.Tick(1); }
+        Require(ice.G.S.Phase == Phase.Fall, "and off the edge in the end");
+        var cool = On(Rule.Cool);
+        cool.G.S.Lava = cool.G.S.Feet.Y + 200;
+        cool.G.S.At(20)!.LeftItem = Item.Gold;
+        cool.Tick(2);
+        Require(cool.G.S.Lava > cool.G.S.Feet.Y + 230 && cool.G.S.Carrots == 5, "carrots push the lava back");
+        var waves = On(Rule.Waves);
+        float total = 0;
+        for (int i = 0; i < 720; i++) { waves.G.S.Ticks = i; total += waves.G.Wave; }
+        Require(MathF.Abs(total / 720 - 1) < .01f, "waves even out");
+        var down = Courses.All.First(c => c.Rule == Rule.Downhill);
+        Require(Climb.LavaSpeed(down.Pace(0)) > Climb.LavaSpeed(down.Pace(280)) && down.Pace(350) == 350, "the wrong way up gets easier");
+        var run = new Climb();
+        run.Start(5, null, true, 3);
+        for (int i = 0; i < 80; i++) run.Update();
+        var back = new Climb();
+        Require(back.Restore(Profile.Parse(new Profile { Run = run.S }.ToJson()).Run) && back.Map == Courses.All[3] && back.S.Daily, "a saved daily keeps its map");
+        run.S.Map = 99;
+        Require(!run.S.Valid(), "an unknown map is refused");
+    }
+
     static void Climbable()
     {
         // A careful player must be able to get through every area. Try many towers from each gate.
         const int tries = 16;
-        for (int area = 0; area < Tower.Biomes.Length; area++)
+        for (int map = 0; map < Courses.All.Length; map++)
+        foreach (var zone in Courses.All[map].Zones)
         {
-            int made = 0, start = Tower.Biomes[area].Start + 1;
+            int made = 0, start = zone.Start + 1;
             for (uint seed = 1; seed <= tries; seed++)
             {
                 var g = new Climb();
-                g.Start(seed * 977);
+                g.Start(seed * 977, map: map);
                 g.Warp(start);
                 var pilot = new Bot(g);
                 while (g.InRun && g.S.Highest < start + 36 && g.S.Ticks < 9000) { pilot.Think(); g.Update(); }
                 if (g.S.Highest >= start + 36) made++;
             }
-            Require(made >= tries * 3 / 4, $"{Tower.Biomes[area].Name} can be climbed ({made} of {tries})");
+            Require(made >= tries * 3 / 4, $"{Courses.All[map].Name} from floor {start} can be climbed ({made} of {tries})");
         }
     }
 }

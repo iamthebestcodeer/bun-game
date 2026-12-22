@@ -12,6 +12,7 @@ sealed class Profile
     public int Runs, Floors, Gathered, Smashed, Springs, BestFlow, Serpents, CloseCalls;
     public int DailyBest;
     public string DailyDay = "";
+    public int[] MapBest = new int[Courses.All.Length];
     public ulong Seen;
     public RunState? Run;
 
@@ -76,6 +77,8 @@ sealed class Profile
         Perks = Perks is { Length: 4 } ? [.. Perks.Select(p => Math.Clamp(p, 0, 3))] : new int[4];
         Feats ??= [];
         DailyDay ??= "";
+        MapBest ??= [];
+        Array.Resize(ref MapBest, Courses.All.Length);
         (Best, Carrots) = (Math.Max(0, Best), Math.Max(0, Carrots));
         (Music, Sounds, Shake) = (Math.Clamp(Music, 0, 10), Math.Clamp(Sounds, 0, 10), Math.Clamp(Shake, 0, 2));
         // Earlier saves only had lighting on or off.
@@ -147,13 +150,16 @@ sealed record Feat(string Id, string Name, string Task, int Reward, int Goal, Fu
 
 static class Feats
 {
+    // Areas sit on other floors on the daily maps, so only the main climb counts towards reaching them.
+    static int Shaft(Profile p, RunState? r) => Math.Max(p.Best, r is { Map: 0 } ? r.Highest : 0);
+
     public static readonly Feat[] All =
     [
         new("floor25", "Getting the hop of it", "Reach floor 25", 20, 25, (p, r) => Math.Max(p.Best, r?.Highest ?? 0)),
-        new("ghost", "Lights out", "Reach the Ghostlight Caverns", 30, 40, (p, r) => Math.Max(p.Best, r?.Highest ?? 0)),
-        new("glowcap", "Fun guy", "Reach the Glowcap Grotto", 50, 90, (p, r) => Math.Max(p.Best, r?.Highest ?? 0)),
-        new("frost", "Cold feet", "Reach the Frostfang Pass", 80, 150, (p, r) => Math.Max(p.Best, r?.Highest ?? 0)),
-        new("forge", "Out of the frying pan", "Reach the Ember Forge", 120, 220, (p, r) => Math.Max(p.Best, r?.Highest ?? 0)),
+        new("ghost", "Lights out", "Reach the Ghostlight Caverns", 30, 40, (p, r) => Shaft(p, r)),
+        new("glowcap", "Fun guy", "Reach the Glowcap Grotto", 50, 90, (p, r) => Shaft(p, r)),
+        new("frost", "Cold feet", "Reach the Frostfang Pass", 80, 150, (p, r) => Shaft(p, r)),
+        new("forge", "Out of the frying pan", "Reach the Ember Forge", 120, 220, (p, r) => Shaft(p, r)),
         new("surface", "Daylight", "Reach the surface", 300, 300, (p, r) => Math.Max(p.Surfaced ? 300 : 0, r?.Highest ?? 0)),
         new("flow25", "In the zone", "Chain 25 floors of flow", 40, 25, (p, r) => Math.Max(p.BestFlow, r?.BestFlow ?? 0)),
         new("flow60", "Untouchable", "Chain 60 floors of flow", 120, 60, (p, r) => Math.Max(p.BestFlow, r?.BestFlow ?? 0)),

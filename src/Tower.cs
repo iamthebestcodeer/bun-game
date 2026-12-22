@@ -31,7 +31,8 @@ sealed class Floor
     public Floor Clone() => (Floor)MemberwiseClone();
 }
 
-sealed record Biome(string Name, int Start, string[] Easy, string[] Hard);
+/// <summary>What an area is made of. Where it goes is up to the map.</summary>
+sealed record Biome(string Name, string[] Easy, string[] Hard);
 
 /// <summary>
 /// Builds the tower out of hand-written phrases rather than coin flips.
@@ -44,51 +45,35 @@ sealed record Biome(string Name, int Start, string[] Easy, string[] Hard);
 static class Tower
 {
     public const int Surface = 300;
-    const string Opening = "=. =. .= .= =c. .=c =. =. .=c =c= .= ==b =. =c. .= .= ==b .=c =. =.";
 
     public static readonly Biome[] Biomes =
     [
-        new("Mossy Hollow", 0,
+        new("Mossy Hollow",
             ["=. =. .= =c.", "=. .= =. .=c", "=. =. =c. .= .=c .=", "=c= .= =. =c.", "==b =. .=c", ".= ==b =. =c.", "=c. .= .= =."],
             ["=t .= =c.", "==b .= .=c ==b =.", "=. t= =c. .=", "=Gt ==b .= =c.", "~= =. .=c =.", ".= =t =. t= .=c", "==O .= =c. ==b"]),
-        new("Ghostlight Caverns", 40,
+        new("Ghostlight Caverns",
             ["=. .= =c= ==h =.", "==h .= .=c", "p. .= =c.", "=. ==h =c. .=", ".= .p .= =c.", "=c. .=c =. ==b"],
             ["p. .p =c.", "==h .= p. =c.", "=t ==h .=c =.", "==b .= ==h =c.", "pG= .p =.", ".= t= p. ==h .=c", "~c. .= ==h .=", "=t t= =t .=c"]),
-        new("Glowcap Grotto", 90,
+        new("Glowcap Grotto",
             ["^. == ==c == =c.", "==s =. .=c", ".= ==s =c. =.", "==O .= =c.", "=. ^. == == ==c .=", ".= =c. ==s .=c"],
             ["==O ==s =c.", "==s .= ==o =c.", "^. == == GG .=", "=t ==O .=c =.", "~. ==s .~ =c.", "=. ^t == =t =c= .=", "==o .= ==O =. =c.", "==b ==s =c. .="]),
-        new("Frostfang Pass", 150,
+        new("Frostfang Pass",
             ["=. =.i .= =c.", "g. =c= .=", "~. .~ =c.", ".= ==i =. .=c", "=. g. ==c =.", "~= =. ==I .=c"],
             ["~. ~. .~ .=c", "=.i ==I .= =c.", "g. .= g. ==c", "==h ~. .= =c.", ".~ g. ==i .=c", "=t ~= t= =c.", "g. =G= ==I =.", "==s ==i =c. .~"]),
-        new("Ember Forge", 220,
+        new("Ember Forge",
             ["==w =. .=c", "x= .= =c.", "=. xx =c= .=", ".= ==w =c. =.", "=x =. ==w .=c", "~= =. xx =c."],
             ["==w .= ==w =c.", "xx =. .x =c.", "=t xx t= .=c", "x= ==w .~ =c.", "==o ==w =. .=c", "~. xx .~ =c=", "==b x= ==w =G.", "^. == xx xc= .="]),
-        new("The Open Sky", Surface,
+        new("The Open Sky",
             ["g. =c= .=", "^. == ==c ==c =c.", "~. .~ =c. .=", "==h p. .=c", "==b g. =c= =."],
             ["g. g. ==c .=", "==w p. .p =c.", "xx ==h ~. .=c", "=t ==s t= =c.", "~. .~ ~. .=c", "^. == xx =c=G =.", "==i g. ==b =c.", "==O xx .p =c.", "==w =.i .= x= =c."])
     ];
 
     // Gulp the serpent owns these stretches. Its phrases stay simple because the bites are the puzzle.
     static readonly string[] Lair = ["== =c= .= ==", "=. == .=c ==", ".= .= == =c=", "=c= =. =. =="];
-    public static readonly (int From, int To)[] Lairs = [(76, 88), (204, 217), (284, 298)];
-
-    public static int BiomeAt(int row)
-    {
-        for (int i = Biomes.Length - 1; i > 0; i--) if (row >= Biomes[i].Start) return i;
-        return 0;
-    }
-
-    public static bool InLair(int row)
-    {
-        foreach (var (from, to) in Lairs) if (row >= from && row <= to) return true;
-        // Past the surface Gulp returns every hundred floors.
-        return row > Surface && row % 100 is >= 70 and <= 84;
-    }
-
-    public static bool SurgeAt(int row) => row is 60 or 125 or 180 or 250 || (row > Surface && row % 100 == 40);
 
     public static void Extend(RunState s)
     {
+        var course = Courses.All[s.Map];
         int top = s.Floors.Count == 0 ? 0 : s.Floors[^1].Row + 1;
         while (top <= s.Highest + 13)
         {
@@ -96,23 +81,24 @@ static class Tower
             {
                 s.Floors.Add(new Floor { Left = Kind.Solid, Right = Kind.Solid });
                 top++;
-                Write(s, Opening, ref top, false);
+                Write(s, course.Opening, ref top, false);
                 continue;
             }
-            int b = BiomeAt(top);
-            var biome = Biomes[b];
-            if (top == biome.Start)
+            int z = course.ZoneAt(top), start = course.Zones[z].Start;
+            var biome = Biomes[course.Zones[z].Area];
+            if (top == start)
             {
                 // A calm gate to take in the new area, with something useful just past it.
                 Write(s, "=c=c == =P.", ref top, Next(s) < .5f);
                 continue;
             }
             string phrase;
-            if (InLair(top) || InLair(top + 2)) phrase = Pick(s, Lair);
+            if (course.InLair(top) || course.InLair(top + 2)) phrase = Pick(s, Lair);
+            else if (course.Often > 0 && Next(s) < course.Often) phrase = Pick(s, course.Own);
             else
             {
-                int next = b + 1 < Biomes.Length ? Biomes[b + 1].Start : biome.Start + 160;
-                float hard = Math.Clamp((top - biome.Start - 6) / (float)(next - biome.Start), 0, .85f) + (b > 2 ? .12f : 0);
+                int next = z + 1 < course.Zones.Length ? course.Zones[z + 1].Start : start + 160;
+                float hard = Math.Clamp((top - start - 10) / (float)(next - start) * .7f, 0, .6f) + (z > 2 ? .05f : 0);
                 phrase = Pick(s, Next(s) < hard ? biome.Hard : biome.Easy);
             }
             Write(s, phrase, ref top, Next(s) < .5f);
@@ -123,7 +109,8 @@ static class Tower
     static void Write(RunState s, string phrase, ref int top, bool mirror)
     {
         int from = top;
-        int gate = Biomes.FirstOrDefault(b => b.Start > from)?.Start ?? int.MaxValue;
+        int gate = int.MaxValue;
+        foreach (var zone in Courses.All[s.Map].Zones) if (zone.Start > from) { gate = zone.Start; break; }
         foreach (var token in phrase.Split(' '))
         {
             // Never let a phrase spill past the gate of the next area.
@@ -148,6 +135,12 @@ static class Tower
             // An icicle hangs over a lane you could actually be standing in.
             if (floor.Foe == Foe.Icicle)
                 floor.FoeSide = floor.Left == Kind.None ? Lane.Right : floor.Right == Kind.None ? Lane.Left : floor.FoeSide;
+            // Nobody should be thrown at the start of an area they cannot see yet.
+            if (gate - top <= 2)
+            {
+                if (floor.Left == Kind.Spring) floor.Left = Kind.Solid;
+                if (floor.Right == Kind.Spring) floor.Right = Kind.Solid;
+            }
             if (mirror)
             {
                 (floor.Left, floor.Right) = (floor.Right, floor.Left);
@@ -211,7 +204,7 @@ static class Tower
     public static void ParseAll()
     {
         // Fails loudly in the test run if a phrase has a typo.
-        foreach (var phrase in Biomes.SelectMany(b => b.Easy.Concat(b.Hard)).Concat(Lair))
+        foreach (var phrase in Biomes.SelectMany(b => b.Easy.Concat(b.Hard)).Concat(Lair).Concat(Courses.All.SelectMany(c => c.Own.Append(c.Opening))))
         {
             var s = new RunState { Rng = 7 };
             s.Floors.Add(new Floor());

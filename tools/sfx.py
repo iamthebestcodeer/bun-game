@@ -41,7 +41,7 @@ def swell(x, power=1.3): n = len(x); return x * np.sin(np.pi * np.arange(n) / n)
 def chime(notes, gap, d, decay=5): return mix(gap * len(notes) + d, *[(i * gap, bell(key(k), d, decay), .8) for i, k in enumerate(notes)])
 
 SOUNDS = {
-    'jump': lambda: (mix(.22, (0, sweep(290, 620, .17, .7) * env(.17, .006, 13), 1), (0, sweep(580, 1240, .12, .7) * env(.12, .006, 22), .14)), .42, .08),
+    'jump': lambda: (mix(.09, (0, tone(210, .09, 43, (1, .18), .003, .15), 1), (.009, tone(510, .05, 70, (1,), .002), .32)), .35, .025),
     'land': lambda: (mix(.18, (0, sweep(170, 85, .13, .5) * env(.13, .003, 22), 1), (0, knock(247, .1, 40), .22), (0, puff(.1, 700), .12)), .42, .06),
     'break': lambda: (mix(.42, (0, knock(196), .9), (.055, knock(165), .7), (.105, knock(220, .14), .4), (.17, knock(131, .2, 20), .6), (0, puff(.3, 600), .16)), .4, .1),
     'crack': lambda: (mix(.2, (0, knock(587, .09, 45), .8), (.06, knock(494, .1, 40), 1)), .28, .08),

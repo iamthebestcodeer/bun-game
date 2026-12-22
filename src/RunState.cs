@@ -9,7 +9,11 @@ sealed class RunState
     public Phase Phase;
     public int Highest, Row, Ticks, Carrots, Flow, BestFlow, LastLand, Smashed, Springs, Close;
     public int FrostEnd, MagnetEnd, SurgeEnd, ImmuneEnd, TargetRow, SmashChain;
+    public int Map; // Which of the courses this is.
+    public string Day = ""; // The date of a daily climb, which can outlast midnight.
     public bool Shield, Daily, Singed;
+    public bool Clutching, Clutched; // Reaching for a ledge mid-fall, and whether this fall's one try is spent.
+    public Lane Drift; // Where a falling rabbit is steering.
     public int[] Perks = new int[4]; // Bubble, rocket, frost, magnet
     public Lane Side = Lane.Left, Queued;
     public Vector2 Feet, Origin, Target;
@@ -44,7 +48,8 @@ sealed class RunState
     {
         if (Phase is Phase.Splash or Phase.Over || Floors is not { Count: >= 8 and < 80 } || Row < 0 || Highest < Row
             || Side is not (Lane.Left or Lane.Right) || !float.IsFinite(Feet.X + Feet.Y + Camera + Lava + Speed + Age)
-            || (Phase == Phase.Jump && Duration <= 0) || Rng == 0 || Perks is not { Length: 4 }) return false;
+            || (Phase == Phase.Jump && Duration <= 0) || Rng == 0 || Perks is not { Length: 4 }
+            || Map < 0 || Map >= Courses.All.Length || Day == null) return false;
         for (int i = 0; i < Floors.Count; i++)
             if (Floors[i] == null || Floors[i].Row != Floors[0].Row + i) return false;
         return At(Row) != null && Floors[^1].Row > Highest + 4;

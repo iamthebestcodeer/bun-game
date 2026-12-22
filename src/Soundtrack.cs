@@ -62,6 +62,10 @@ sealed class Soundtrack : IDisposable
     public void Update(int biome, float mood, float speed, bool paused, float dt)
     {
         string wanted = Choose(Index, biome);
+#if BROWSER
+        // Most songs are still downloading when the first climb starts.
+        if (wanted != playing && !File.Exists($"assets/{wanted}.ogg")) wanted = playing == "" ? "boardwalk" : playing;
+#endif
         if (wanted != playing) Change(wanted, playing == "" ? .6f : biome > 0 ? 3 : 1.2f);
         if (paused != held)
         {

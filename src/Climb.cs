@@ -4,7 +4,7 @@ using static System.MathF;
 enum Ev
 {
     Jump, Land, Break, Spring, Carrot, Gold, Power, Hit, Pop, Smash, Trap, Lash, Crack, Drop, Shatter,
-    Warn, Strike, Beaten, Biome, Flow, FlowLost, Surge, Close, Thud, Death, Over, Surface
+    Warn, Strike, Beaten, Biome, Flow, FlowLost, Surge, Close, Thud, Death, Over, Surface, Reach, Clutch
 }
 readonly record struct Happening(Ev Kind, Vector2 At, int Value = 0);
 
@@ -17,6 +17,7 @@ sealed class Climb(Action<Happening>? tell = null)
     public const float LeftEdge = 42, RightEdge = 191, LedgeWidth = 87, LeftX = 80, RightX = 240;
     public const float Step = 95, Ground = 370, Tick = 1f / 120, FlowWindow = 1.5f;
     public RunState S { get; private set; } = new();
+    public Course Map => Courses.All[S.Map];
     public float Time => S.Ticks * Tick;
     public bool InRun => S.Floors.Count > 0 && S.Phase is not (Phase.Splash or Phase.Over);
     public float Progress => Min(S.Age / S.Duration, 1);
@@ -31,9 +32,8 @@ sealed class Climb(Action<Happening>? tell = null)
     static float Frac(float v) => v - Floor(v);
     static float Smooth(float v) { v = Math.Clamp(v, 0, 1); return v * v * (3 - 2 * v); }
 
-    // Three straight stretches: a gentle lesson, the main climb, then the expert floors.
-    public static int Lifetime(int row) => (int)(row < 40 ? 180 - Max(0, row - 5) * 2.3f
-        : row < 120 ? 100 - (row - 40) * .45f : Max(40, 64 - (row - 120) * .17f));
+    // Eases off slowly and levels out, so the late floors ask for skill and never for reflexes nobody has.
+    public static int Lifetime(int row) => (int)(72 + 118 * Exp(-Max(0, row - 5) / 85f));
 
     /// <summary>
     /// A ledge always outlasts the wait it asks for. When the next floor has to be timed, the ledge
@@ -41,23 +41,25 @@ sealed class Climb(Action<Happening>? tell = null)
     /// </summary>
     public int Life(Floor f, Lane side)
     {
-        int life = Lifetime(f.Row);
-        if (f.Kind(side) == Kind.Brittle || f.Was(side) == Kind.Brittle) life = Math.Max(34, life / 2);
+        int life = (int)(Lifetime(Map.Pace(f.Row)) * Map.Life);
+        if (f.Kind(side) == Kind.Brittle || f.Was(side) == Kind.Brittle) life = Math.Max(48, life / 2);
         if (S.At(f.Row + 1) is not { } next) return life;
         int wait = next.Foe is Foe.Wheel or Foe.Toad or Foe.Ghost or Foe.Spider or Foe.Bat ? 108
-            : Tower.InLair(f.Row) ? 112 : 0;
+            : Map.InLair(f.Row) ? 112 : 0;
         if (next.Left is Kind.Glider || next.Right is Kind.Glider) wait = 170;
         else if (next.Left is Kind.Phase || next.Right is Kind.Phase) wait = Math.Max(wait, 116);
         return Math.Max(life, wait);
     }
-    public static float LavaSpeed(int row) => 42 + Min(row, 20) * 2.8f + Math.Clamp(row - 20, 0, 60) * 1.05f + Math.Clamp(row - 80, 0, 220) * .27f;
-    public static float Clearance(int row) => Max(178, 440 - row * 2.2f);
+    public static float LavaSpeed(int row) => 36 + 104 * (1 - Exp(-row / 75f));
+    /// <summary>How hard the lava is pushing on a map where it comes in waves. It evens out to 1.</summary>
+    public float Wave => 1 + .85f * Sin(Time * Tau / 6);
+    public static float Clearance(int row) => Max(250, 460 - row * 1.2f);
 
     void Tell(Ev kind, Vector2 at, int value = 0) => tell?.Invoke(new(kind, at, value));
 
-    public void Start(uint seed, int[]? perks = null, bool daily = false)
+    public void Start(uint seed, int[]? perks = null, bool daily = false, int map = 0)
     {
-        S = new RunState { Rng = seed | 1, Daily = daily, Feet = new(LeftX, -40), Lava = 520, Perks = [.. perks ?? new int[4]] };
+        S = new RunState { Rng = seed | 1, Daily = daily, Map = map, Feet = new(LeftX, -40), Lava = 520, Perks = [.. perks ?? new int[4]] };
         S.Shield = S.Perks[0] >= 3;
         Tower.Extend(S);
         Set(Phase.Drop);
@@ -158,6 +160,17 @@ sealed class Climb(Action<Happening>? tell = null)
 
     public void Move(Lane lane)
     {
+        if (S.Phase == Phase.Fall)
+        {
+            if (CanClutch(lane)) Clutch(lane);
+            else
+            {
+                // Grabbing at nothing uses up the try, so it takes a look and not a mash.
+                S.Drift = lane;
+                S.Clutched = true;
+            }
+            return;
+        }
         if (S.Phase == Phase.Jump && S.TargetRow > S.Row + 1)
         {
             // You can steer a spring launch until just before it lands.
@@ -168,7 +181,29 @@ sealed class Climb(Action<Happening>? tell = null)
             || (S.Phase == Phase.Rocket && S.Feet.Y < RowY(S.TargetRow) + 60)) S.Queued = lane;
     }
 
-    public void MoveUp() => Move(S.Feet.X < 160 ? Lane.Left : Lane.Right);
+    public void MoveUp()
+    {
+        var near = S.Feet.X < 160 ? Lane.Left : Lane.Right;
+        Move(S.Phase == Phase.Fall && !CanClutch(near) && CanClutch(Other(near)) ? Other(near) : near);
+    }
+
+    /// <summary>The floor a falling rabbit has just slipped past, which is the one it can still grab.</summary>
+    int Slipped => (int)Ceiling((Ground - S.Feet.Y) / Step);
+
+    const float Grasp = 60; // How far below a ledge the rabbit can still reach it.
+
+    /// <summary>One quick press can save each fall, if there is a ledge on that side to grab.</summary>
+    public bool CanClutch(Lane lane) =>
+        S.Phase == Phase.Fall && !S.Clutched && Slipped > 0 && S.Feet.Y - RowY(Slipped) <= Grasp && S.At(Slipped) is { } f && Holds(f, lane);
+
+    void Clutch(Lane lane)
+    {
+        int row = Slipped;
+        S.Row = S.At(row - 1) != null ? row - 1 : row;
+        Leap(lane, row, .26f);
+        S.Clutching = S.Clutched = true;
+        Tell(Ev.Reach, S.Feet);
+    }
 
     public void Drop()
     {
@@ -180,7 +215,8 @@ sealed class Climb(Action<Happening>? tell = null)
     void Fall(float velocity)
     {
         S.Speed = velocity;
-        S.Queued = Lane.None;
+        S.Queued = S.Drift = Lane.None;
+        S.Clutching = false;
         S.Feet.Y += 1;
         Set(Phase.Fall);
     }
@@ -222,6 +258,8 @@ sealed class Climb(Action<Happening>? tell = null)
         S.Side = S.Feet.X < 160 ? Lane.Left : Lane.Right;
         S.Feet.Y = RowY(row);
         Set(Phase.Ready);
+        bool saved = S.Clutching;
+        S.Clutching = S.Clutched = false;
         Reach(row);
         if (kind == Kind.Thorn && !Immune)
         {
@@ -231,6 +269,7 @@ sealed class Climb(Action<Happening>? tell = null)
         }
         if (row > 0 && f.End(side) == 0) f.SetEnd(side, S.Ticks + Life(f, side));
         Tell(Ev.Land, S.Feet, (int)kind);
+        if (saved) Tell(Ev.Clutch, S.Feet);
         if (kind == Kind.Spring && S.At(row + 3) != null)
         {
             S.Springs++;
@@ -252,8 +291,8 @@ sealed class Climb(Action<Happening>? tell = null)
             S.BestFlow = Math.Max(S.BestFlow, S.Flow);
             if (Multiplier > old) Tell(Ev.Flow, S.Feet, Multiplier);
             if (r == Tower.Surface) Tell(Ev.Surface, S.Feet);
-            if (r == Tower.Biomes[Tower.BiomeAt(r)].Start) Tell(Ev.Biome, S.Feet, Tower.BiomeAt(r));
-            if (Tower.SurgeAt(r)) { S.SurgeEnd = S.Ticks + Seconds(5); Tell(Ev.Surge, S.Feet); }
+            if (r == Map.Zones[Map.ZoneAt(r)].Start) Tell(Ev.Biome, S.Feet, Map.ZoneAt(r));
+            if (Map.SurgeAt(r)) { S.SurgeEnd = S.Ticks + Seconds(5); Tell(Ev.Surge, S.Feet); }
         }
         S.LastLand = S.Ticks;
         Tower.Extend(S);
@@ -294,6 +333,7 @@ sealed class Climb(Action<Happening>? tell = null)
 
     void Launch(int rows)
     {
+        S.Clutching = false;
         S.TargetRow = Math.Max(S.Row, (int)Ceiling((Ground - S.Feet.Y) / Step)) + rows;
         // Give the rocket a safe place to run out of fuel.
         int highest = S.Highest;
@@ -312,8 +352,13 @@ sealed class Climb(Action<Happening>? tell = null)
     {
         switch (item)
         {
-            case Item.Carrot: S.Carrots += Multiplier; Tell(Ev.Carrot, at, Multiplier); return;
-            case Item.Gold: S.Carrots += 5 * Multiplier; Tell(Ev.Gold, at, 5 * Multiplier); return;
+            case Item.Carrot or Item.Gold:
+                int worth = (item == Item.Gold ? 5 : 1) * Multiplier;
+                S.Carrots += worth;
+                // Never further than the lava usually trails, or it would only hurry back.
+                if (Map.Rule == Rule.Cool) S.Lava = Max(S.Lava, Min(S.Lava + (item == Item.Gold ? 45 : 14), RowY(S.Highest) + Clearance(S.Highest)));
+                Tell(item == Item.Gold ? Ev.Gold : Ev.Carrot, at, worth);
+                return;
             case Item.Bubble: S.Shield = true; break;
             case Item.Frost: S.FrostEnd = S.Ticks + Seconds(4 + S.Perks[2]); break;
             case Item.Magnet: S.MagnetEnd = S.Ticks + Seconds(8 + 2 * S.Perks[3]); break;
@@ -446,7 +491,7 @@ sealed class Climb(Action<Happening>? tell = null)
 
     void Gulp(Vector2 body)
     {
-        bool home = Tower.InLair(S.Highest);
+        bool home = Map.InLair(S.Highest);
         if (!home && S.Bite == Bite.Away)
         {
             if (S.Bites == 0) return;
@@ -479,6 +524,11 @@ sealed class Climb(Action<Happening>? tell = null)
                     break;
                 case Bite.Retreat:
                     S.Bite = Bite.Away;
+                    if (Map.Rule == Rule.Snakes && !Immune)
+                    {
+                        S.Carrots += 2 * Multiplier;
+                        Tell(Ev.Carrot, S.Feet, 2 * Multiplier);
+                    }
                     S.BiteAt = S.Ticks + Seconds(.35f + Tower.Next(S) * .8f);
                     break;
             }
@@ -526,6 +576,11 @@ sealed class Climb(Action<Happening>? tell = null)
         var under = S.At(S.Row);
         if (under == null || !Holds(under, Standing(under))) Fall(0);
         else if (under.Kind(Standing(under)) == Kind.Glider) S.Feet.X = GliderX(under);
+        else if (Map.Rule == Rule.Ice)
+        {
+            S.Feet.X += (S.Feet.X < 160 ? 28 : -28) * Tick;
+            if (Support(S.Row) == Lane.None) Fall(0);
+        }
     }
 
     /// <summary>How much of a touched ledge's life is left, from 1 to 0.</summary>
@@ -562,6 +617,7 @@ sealed class Climb(Action<Happening>? tell = null)
             case Phase.Jump:
                 float t = Progress;
                 bool spring = S.TargetRow > S.Row + 1;
+                if (S.Clutching && S.At(S.TargetRow) is { } grab && grab.Kind(S.Side) == Kind.Glider) S.Target.X = GliderX(grab);
                 float ease = 1 - Pow(1 - t, 1.55f);
                 float x = spring ? S.Feet.X + (S.Target.X - S.Feet.X) * (1 - Exp(-13 * Tick)) : S.Origin.X + (S.Target.X - S.Origin.X) * ease;
                 S.Feet = new(x, S.Origin.Y + (S.Target.Y - S.Origin.Y) * ease - 280 * t * (1 - t));
@@ -573,8 +629,9 @@ sealed class Climb(Action<Happening>? tell = null)
                 break;
             case Phase.Fall:
                 float old = S.Feet.Y;
-                S.Speed = Min(1050, S.Speed + 2200 * Tick);
+                S.Speed = Map.Rule == Rule.Floaty ? Min(420, S.Speed + 900 * Tick) : Min(1050, S.Speed + 2200 * Tick);
                 S.Feet.Y += S.Speed * Tick;
+                if (S.Drift != Lane.None) S.Feet.X += (LaneX(S.Drift) - S.Feet.X) * (1 - Exp(-9 * Tick));
                 int row = (int)Ceiling((Ground - S.Feet.Y) / Step);
                 if (RowY(row) >= old && TryLand(row)) LoseFlow();
                 break;
@@ -602,7 +659,8 @@ sealed class Climb(Action<Happening>? tell = null)
         if (S.Highest == 0) return;
         if (!Frozen)
         {
-            float speed = LavaSpeed(S.Highest) * (Surging ? 1.4f : 1);
+            float speed = LavaSpeed(Map.Pace(S.Highest)) * Map.Lava * (Surging ? 1.25f : 1);
+            if (Map.Rule == Rule.Waves) speed *= Wave;
             // Lava far below the screen hurries to catch up instead of teleporting.
             speed += Max(0, S.Lava - (RowY(S.Highest) + Clearance(S.Highest))) * 4;
             S.Lava -= speed * Tick;

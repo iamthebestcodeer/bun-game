@@ -10,6 +10,9 @@ sealed class Kit : IDisposable
     public static readonly Color Ink = new(26, 11, 30, 255), Cream = new(255, 244, 224, 255), Gold = new(255, 208, 74, 255),
         Red = new(255, 77, 92, 255), Sky = new(140, 228, 255, 255);
 
+    /// <summary>Screen pixels to a page pixel in the browser, and the smallest text that stays readable at the current size.</summary>
+    public static float Sharp = 1, Least;
+
     readonly Dictionary<string, Sprite> sprites = [];
     readonly Texture2D atlas;
     public readonly Texture2D Logo, Blank;
@@ -145,11 +148,14 @@ sealed class Kit : IDisposable
         Rlgl.SetTexture(0);
     }
 
-    public float Measure(ReadOnlySpan<char> text, float size, bool small = false) => type.Width(text, size, small);
+    public float Measure(ReadOnlySpan<char> text, float size, bool small = false) => type.Width(text, Math.Max(size, Least), small);
 
     /// <summary>Text centred on a point, or aligned to it: 0 left, .5 centre, 1 right.</summary>
-    public void Text(ReadOnlySpan<char> text, float x, float y, float size, Color color, float align = .5f, bool small = false, float outline = 0) =>
+    public void Text(ReadOnlySpan<char> text, float x, float y, float size, Color color, float align = .5f, bool small = false, float outline = 0)
+    {
+        size = Math.Max(size, Least);
         type.Draw(text, new(x - type.Width(text, size, small) * align, y - size / 2), size, color, Fade(Ink, color.A / 255f), outline, small);
+    }
 
     /// <summary>A number, written without making a string for it.</summary>
     public void Number(int value, float x, float y, float size, Color color, float align = .5f, float outline = 0, char before = '\0')

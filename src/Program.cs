@@ -69,13 +69,16 @@ if (IsAudioDeviceReady())
 CloseWindow();
 if (result != 0) return result;
 
-// Developer tool: --shot folder --at floor --seed n --frames n --every n --screen name
+// Developer tool: --shot folder --at floor --seed n --frames n --every n --screen name --bare
+// A folder ending in .rgba is a file, or a pipe to a video encoder, and gets the raw pixels.
 void Capture(string folder)
 {
     SetMasterVolume(0);
-    Directory.CreateDirectory(folder);
+    using var film = folder.EndsWith(".rgba") ? File.OpenWrite(folder) : null;
+    if (film == null) Directory.CreateDirectory(folder);
+    app.Bare = args.Contains("--bare");
     int named = Array.IndexOf(args, "--screen");
-    app.Rehearse(Option("--at", 0), (uint)Option("--seed", 5), named < 0 ? Screen.Play : Enum.Parse<Screen>(args[named + 1], true), Option("--detail", 2));
+    app.Rehearse(Option("--at", 0), (uint)Option("--seed", 5), named < 0 ? Screen.Play : Enum.Parse<Screen>(args[named + 1], true), Option("--detail", 2), Math.Clamp(Option("--map", 0), 0, Courses.All.Length - 1));
     int frames = Option("--frames", 240), every = Option("--every", 60);
     var times = new List<double>();
     int settled = 0;
@@ -88,7 +91,8 @@ void Capture(string folder)
         if (i == 60) settled = i;
         if (every == 0 || i % every != 0) continue;
         var image = LoadImageFromScreen();
-        ExportImage(image, Path.Combine(folder, $"{i:0000}.png"));
+        if (film == null) ExportImage(image, Path.Combine(folder, $"{i:0000}.png"));
+        else unsafe { film.Write(new ReadOnlySpan<byte>(image.Data, image.Width * image.Height * 4)); }
         UnloadImage(image);
     }
     times.Sort();

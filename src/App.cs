@@ -4,7 +4,7 @@ using static Raylib_cs.Raylib;
 using static Raylib_cs.KeyboardKey;
 using static System.MathF;
 
-enum Screen { Title, Play, Paused, Results, Burrow, Feats, Settings }
+enum Screen { Title, Play, Paused, Results, Burrow, Feats, Settings, Daily }
 
 /// <summary>Input, screens and the frame loop around the simulation.</summary>
 sealed class App : IDisposable
@@ -29,7 +29,13 @@ sealed class App : IDisposable
     Summary last;
     volatile bool quit;
     bool leaving, stickHeld;
-    public bool Rehearsing;
+#if BROWSER
+    bool away;
+    bool climbing;
+    bool? next;
+#endif
+    /// <summary>Bare leaves only the logo and the rabbit on the title screen, for cover pictures.</summary>
+    public bool Rehearsing, Bare;
     Bot? driver;
     int visits, driven, looked = -1;
     float ready;
@@ -38,7 +44,7 @@ sealed class App : IDisposable
     int target;
 #endif
 
-    readonly record struct Summary(int Floor, int Carrots, int Flow, int Smashed, float Seconds, bool Best, bool Daily, int OldBest);
+    readonly record struct Summary(int Floor, int Carrots, int Flow, int Smashed, float Seconds, bool Best, bool Daily, int OldBest, int Map);
 
     public bool Closing => quit;
 
@@ -89,7 +95,7 @@ sealed class App : IDisposable
     {
         // The menus play over a live climb through a different area each time.
         demo.Start((uint)Random.Shared.Next(1, int.MaxValue));
-        demo.Warp(Tower.Biomes[demoArea++ % 6].Start + 3);
+        demo.Warp(demo.Map.Zones[demoArea++ % 6].Start + 3);
         pilot = new(demo);
         stage.Begin(demo);
     }
@@ -98,12 +104,25 @@ sealed class App : IDisposable
     {
         if (climb.InRun) Bank(false);
         var today = DateTime.UtcNow;
-        uint seed = daily ? (uint)(today.Year * 10000 + today.Month * 100 + today.Day) * 2654435761 : (uint)Random.Shared.Next(1, int.MaxValue);
+        uint seed = daily ? Courses.Seed(today) : (uint)Random.Shared.Next(1, int.MaxValue);
         ready = 0;
-        climb.Start(seed, daily ? null : me.Perks, daily);
+        climb.Start(seed, daily ? null : me.Perks, daily, daily ? Courses.On(today) : 0);
+        if (daily) climb.S.Day = Date(today);
         Enter();
-        Announce(daily ? "DAILY CLIMB" : Tower.Biomes[0].Name.ToUpperInvariant(), daily ? "Everyone gets the same tower today" : "The lava is waking up");
+        Announce((daily ? climb.Map.Name : climb.Map.NameAt(0)).ToUpperInvariant(), daily ? climb.Map.Twist : "The lava is waking up");
     }
+
+    /// <summary>Climb again from the results, after a break if the site wants one.</summary>
+    void Again()
+    {
+#if BROWSER
+        if (Browser.Resting || next != null) return;
+        if (Browser.Resting = Browser.Rest()) { next = last.Daily; return; }
+#endif
+        Start(last.Daily);
+    }
+
+    static string Date(DateTime day) => day.ToString("yyyyMMdd");
 
     void Enter()
     {
@@ -127,6 +146,9 @@ sealed class App : IDisposable
     void Pause()
     {
         if (screen != Screen.Play || !climb.InRun) return;
+#if BROWSER
+        away = false;
+#endif
         Go(Screen.Paused, "resume");
         Save();
     }
@@ -137,7 +159,7 @@ sealed class App : IDisposable
         var s = climb.S;
         Award(s);
         bool best = !s.Daily && s.Highest > me.Best;
-        last = new(s.Highest, s.Carrots, s.BestFlow, s.Smashed, climb.Time, best, s.Daily, me.Best);
+        last = new(s.Highest, s.Carrots, s.BestFlow, s.Smashed, climb.Time, best, s.Daily, me.Best, s.Map);
         me.Runs += finished ? 1 : 0;
         me.Floors += s.Highest;
         me.Gathered += s.Carrots;
@@ -149,10 +171,13 @@ sealed class App : IDisposable
         if (best) me.Best = s.Highest;
         if (s.Daily)
         {
-            string today = DateTime.UtcNow.ToString("yyyyMMdd");
-            if (me.DailyDay != today) (me.DailyDay, me.DailyBest) = (today, 0);
-            last = last with { Best = s.Highest > me.DailyBest, OldBest = me.DailyBest };
-            me.DailyBest = Math.Max(me.DailyBest, s.Highest);
+            // A climb begun before midnight still belongs to the day it began.
+            string today = s.Day == "" ? Date(DateTime.UtcNow) : s.Day;
+            if (string.CompareOrdinal(today, me.DailyDay) > 0) (me.DailyDay, me.DailyBest) = (today, 0);
+            int old = me.DailyDay == today ? me.DailyBest : 0;
+            last = last with { Best = s.Highest > old, OldBest = old };
+            if (me.DailyDay == today) me.DailyBest = Math.Max(old, s.Highest);
+            me.MapBest[s.Map] = Math.Max(me.MapBest[s.Map], s.Highest);
         }
         me.Run = null;
         // A finished climb still has its splash to play out before the results appear.
@@ -190,16 +215,34 @@ sealed class App : IDisposable
         int width = Math.Max(1, GetScreenWidth()), height = Math.Max(1, GetScreenHeight());
         float scale = Min(width / 320f, height / 568f);
         var offset = new Vector2(width - 320 * scale, height - 568 * scale) / 2;
+        // Small frames on game sites shrink the menus until their fine print can't be read.
+        Kit.Least = Min(14, 11 * Kit.Sharp / scale);
         Read(touch, scale, offset);
-        if (screen == Screen.Play && !Rehearsing && !IsWindowFocused() && climb.InRun) Pause();
+        if (screen == Screen.Play && !Rehearsing && !IsWindowFocused() && climb.InRun)
+        {
+            Pause();
+#if BROWSER
+            away = true;
+#endif
+        }
         if (driver != null) Drive();
+#if BROWSER
+        // An ad has the player's attention. Keep the picture, but nothing moves or listens.
+        if (Browser.Resting) { keys.Clear(); (ui.Tap, ui.Confirm, ui.X, ui.Y) = (false, false, 0, 0); accumulator = 0; dt = 0; }
+        else if (next is { } daily) { next = null; Start(daily); }
+#endif
         Controls();
         Simulate(dt);
         Tune(dt);
+#if BROWSER
+        // Looking away for a moment is not a break in play.
+        bool busy = !Browser.Resting && ((screen == Screen.Play && climb.InRun) || (screen == Screen.Paused && away));
+        if (busy != climbing) Browser.Playing(climbing = busy);
+#endif
 
         BeginDrawing();
         ClearBackground(Color.Black);
-        stage.Dim += (screen switch { Screen.Play => 1, Screen.Results => .5f, Screen.Title => .72f, _ => .32f } - stage.Dim) * (1 - Exp(-9 * dt));
+        stage.Dim += (screen switch { Screen.Play => 1, Screen.Results => .5f, Screen.Title => Bare ? 1 : .72f, _ => .32f } - stage.Dim) * (1 - Exp(-9 * dt));
         stage.Shake = screen is Screen.Play or Screen.Results ? me.Shake / 2f : 0;
         stage.Draw(width, height, Math.Clamp(accumulator / Climb.Tick, 0, 1), dt * slow, screen == Screen.Paused);
         BeginMode2D(new Camera2D(offset, Vector2.Zero, 0, scale));
@@ -212,9 +255,10 @@ sealed class App : IDisposable
             case Screen.Results: Results(); break;
             case Screen.Burrow: BurrowMenu(); break;
             case Screen.Feats: FeatMenu(); break;
+            case Screen.Daily: DailyMenu(); break;
             case Screen.Settings: SettingsMenu(); break;
         }
-        Toast(dt);
+        if (!Bare) Toast(dt);
         EndMode2D();
         Meter.Mark();
         EndDrawing();
@@ -237,7 +281,7 @@ sealed class App : IDisposable
     {
         if (screen == Screen.Play)
         {
-            if (climb.S.Ticks < driven) driver = new(climb, .03f + visits % 4 * .06f, 0, visits);
+            if (climb.S.Ticks < driven) driver = new(climb, .03f + visits % 4 * .06f, 24, visits);
             driven = climb.S.Ticks;
             if (Random.Shared.Next(400) == 0) keys.Add(Escape);
             else if (climb.InRun) driver!.Think();
@@ -313,7 +357,7 @@ sealed class App : IDisposable
                 break;
             case Screen.Results:
                 if (back) Home();
-                else if (keys.Contains(R) && screenAge > .3f) Start(last.Daily);
+                else if (keys.Contains(R) && screenAge > .3f) Again();
                 break;
             case Screen.Title:
 #if !BROWSER
@@ -346,6 +390,12 @@ sealed class App : IDisposable
         var game = stage.Game;
         // Dying plays out in slow motion for a moment.
         slow = game.S.Phase == Phase.Splash && game.S.Age < .22f ? .38f : 1;
+        // So does the start of a fall you can still save, which is what makes the save possible.
+        if (screen == Screen.Play && game.S.Phase == Phase.Fall && game.S.Age < .2f && (game.CanClutch(Lane.Left) || game.CanClutch(Lane.Right)))
+        {
+            slow = .65f;
+            if ((me.Seen & 1ul << 20) == 0) { me.Seen |= 1ul << 20; (hint, hintAge) = ("Falling? Press a side to grab a ledge!", 0); }
+        }
         if (stage.Hold > 0) { stage.Hold -= dt; return; }
         accumulator += dt * slow;
         while (accumulator >= Climb.Tick)
@@ -382,7 +432,7 @@ sealed class App : IDisposable
         audio.React(h, climb);
         switch (h.Kind)
         {
-            case Ev.Biome: Announce(Tower.Biomes[h.Value].Name.ToUpperInvariant(), $"Floor {Tower.Biomes[h.Value].Start}"); break;
+            case Ev.Biome: Announce(stage.Game.Map.NameAt(stage.Game.Map.Zones[h.Value].Start).ToUpperInvariant(), $"Floor {stage.Game.Map.Zones[h.Value].Start}"); break;
             case Ev.Surge: Announce("LAVA SURGE", "Climb!"); break;
             case Ev.Beaten: me.Serpents++; Announce("GULP GIVES UP", $"+{h.Value} carrots"); break;
             case Ev.Surface:
@@ -419,7 +469,7 @@ sealed class App : IDisposable
         if (climb.S.Highest is >= 4 && (me.Seen & 1) == 0) { me.Seen |= 1; (hint, hintAge) = ("Ledges crumble under you. Keep moving!", 0); }
     }
 
-    static IEnumerable<(int, string)> Topics(Floor f)
+    IEnumerable<(int, string)> Topics(Floor f)
     {
         foreach (var kind in new[] { f.Left, f.Right })
             switch (kind)
@@ -448,14 +498,14 @@ sealed class App : IDisposable
                 case Item.Frost: yield return (18, "Freeze: stops the lava for a while"); break;
                 case Item.Magnet: yield return (19, "Magnet: pulls in nearby carrots"); break;
             }
-        if (Tower.InLair(f.Row)) yield return (20, "Gulp bites where the floor glows red!");
+        if (climb.Map.InLair(f.Row)) yield return (20, "Gulp bites where the floor glows red!");
     }
 
     void Tune(float dt)
     {
         var s = climb.S;
         bool play = screen is Screen.Play or Screen.Paused;
-        int area = play || screen == Screen.Results ? Tower.BiomeAt(s.Highest) : 0;
+        int area = play || screen == Screen.Results ? climb.Map.MoodAt(s.Highest) : 0;
         // The song keeps playing under the pause menu's settings so volume changes can be heard.
         bool still = screen == Screen.Paused;
         float mood = screen switch { Screen.Play => s.Phase == Phase.Splash ? .25f : 1, Screen.Results => .4f, _ => .62f };
@@ -534,10 +584,17 @@ sealed class App : IDisposable
         hintAge += dt;
         if (hintAge < 3.4f)
         {
-            float show = Math.Clamp(Min(hintAge * 6, (3.4f - hintAge) * 4), 0, 1), size = 14, w = kit.Measure(hint, size, true);
-            while (w > 220) w = kit.Measure(hint, --size, true);
-            Ui.Pill(new(160 - w / 2 - 12, 72 - 10 * (1 - show), w + 24, 23), 13, Fade(Kit.Ink, .86f * show));
-            kit.Text(hint, 160, 83.5f - 10 * (1 - show), size, Fade(Kit.Cream, show), small: true);
+            float show = Math.Clamp(Min(hintAge * 6, (3.4f - hintAge) * 4), 0, 1), size = 14, w = kit.Measure(hint, size, true), rise = 10 * (1 - show);
+            while (w > 220 && size > 11 && size > Kit.Least) w = kit.Measure(hint, --size, true);
+            var (above, below) = (hint, "");
+            if (w > 236 && hint.IndexOf(' ', hint.Length / 2) is > 0 and var cut)
+            {
+                (above, below) = (hint[..cut], hint[(cut + 1)..]);
+                w = Max(kit.Measure(above, size, true), kit.Measure(below, size, true));
+            }
+            Ui.Pill(new(160 - w / 2 - 12, 72 - rise, w + 24, below == "" ? 23 : 39), 13, Fade(Kit.Ink, .86f * show));
+            kit.Text(above, 160, 83.5f - rise, size, Fade(Kit.Cream, show), small: true);
+            if (below != "") kit.Text(below, 160, 99.5f - rise, size, Fade(Kit.Cream, show), small: true);
         }
     }
 
@@ -578,6 +635,7 @@ sealed class App : IDisposable
         var perch = new Vector2(160, 334);
         kit.Put("ledge0a", perch + new Vector2(-2, 0), new(.5f, 9f / 38), new(1.7f));
         stage.Rabbit.Sit(perch, me.Skin, Sin(clock * .35f) > -.4f ? 1 : -1, 2.15f, clock);
+        if (stage.Bare = Bare) { demo.S.Lava = demo.S.Feet.Y + 172; return; }
         if (leaving)
         {
             // Ask first: the jump keys can land on the exit button by accident.
@@ -593,9 +651,9 @@ sealed class App : IDisposable
         if (saved)
         {
             if (ui.Button("new", new(66, 430, 91, 32), "New climb", null, Ui.Violet, 14)) Start(false);
-            if (ui.Button("daily", new(163, 430, 91, 32), "Daily", "daily", Ui.Violet, 14)) Start(true);
+            if (ui.Button("daily", new(163, 430, 91, 32), "Daily", "daily", Ui.Violet, 14)) Open(Screen.Daily, "start");
         }
-        else if (ui.Button("daily", new(66, 430, 188, 32), me.DailyDay == DateTime.UtcNow.ToString("yyyyMMdd") ? $"Daily climb  •  {me.DailyBest}" : "Daily climb", "daily", Ui.Violet, 15)) Start(true);
+        else if (ui.Button("daily", new(66, 430, 188, 32), $"Daily: {Courses.All[Courses.On(DateTime.UtcNow)].Name}", "daily", Ui.Violet, 14)) Open(Screen.Daily, "start");
         if (ui.Button("burrow", new(42, 478, 72, 44), "Burrow", null, Ui.Green, 15)) Open(Screen.Burrow, "back");
         if (ui.Button("feats", new(124, 478, 72, 44), "Feats", null, Ui.Violet, 15)) Open(Screen.Feats, "back");
         if (ui.Button("settings", new(206, 478, 72, 44), "Settings", null, Ui.Violet, 14)) Open(Screen.Settings, "music+");
@@ -624,7 +682,7 @@ sealed class App : IDisposable
     {
         ui.Panel(new(54, 150, 212, 268));
         kit.Text("PAUSED", 160, 184, 32, Kit.Gold, outline: 2);
-        kit.Text($"{Tower.Biomes[Tower.BiomeAt(climb.S.Highest)].Name}, floor {climb.S.Highest}", 160, 212, 13, Kit.Cream, small: true);
+        kit.Text($"{climb.Map.NameAt(climb.S.Highest)}, floor {climb.S.Highest}", 160, 212, 13, Kit.Cream, small: true);
         if (ui.Button("resume", new(76, 232, 168, 44), "RESUME", "play", Ui.Orange, 21)) Resume();
         if (ui.Button("restart", new(76, 288, 168, 32), "Start over", "again", Ui.Violet, 15)) { Start(climb.S.Daily); return; }
         if (ui.Button("settings", new(76, 330, 168, 32), "Settings", "gear", Ui.Violet, 15)) { Open(Screen.Settings, "music+"); return; }
@@ -635,14 +693,14 @@ sealed class App : IDisposable
     {
         float t = screenAge, ease = 1 - Pow(1 - Math.Clamp(t * 2.4f, 0, 1), 3), lift = 40 * (1 - ease);
         ui.Panel(new(34, 74 + lift, 252, 356));
-        var area = Tower.Biomes[Tower.BiomeAt(last.Floor)];
+        var map = Courses.All[last.Map];
         kit.Text(last.Best && last.Floor > 0 ? "NEW BEST!" : last.Daily ? "DAILY CLIMB" : "COOKED!", 160, 104 + lift, 32 + (last.Best ? 2 * Sin(clock * 7) : 0), last.Best ? Kit.Gold : Kit.Red, outline: 2.2f);
         int shown = (int)Round(last.Floor * (1 - Pow(1 - Math.Clamp((t - .15f) * 1.5f, 0, 1), 3)));
         kit.Text("FLOOR", 160, 137 + lift, 13, Kit.Cream);
         kit.Text(shown.ToString(), 160, 172 + lift, 68, Color.White, outline: 3);
-        kit.Text(area.Name, 160, 210 + lift, 15, Kit.Cream, small: true);
+        kit.Text(last.Daily ? $"{map.Name}, {map.NameAt(last.Floor)}" : map.NameAt(last.Floor), 160, 210 + lift, 15, Kit.Cream, small: true);
         // The tower in miniature: where you got to, and what is left.
-        Map(new(58, 228 + lift, 204, 46));
+        Hills(map, new(58, 228 + lift, 204, 46), last.Floor, last.OldBest);
         void Stat(float x, float y, string label, string value)
         {
             kit.Text(value, x, y + lift, 20, Color.White, outline: 1.4f);
@@ -656,14 +714,14 @@ sealed class App : IDisposable
         float left = 160 - (kit.Measure($"+{last.Carrots}", 25) + 30) / 2;
         kit.Draw("carrot", new(left + 11, 353 + lift), .95f, 14);
         kit.Text(haul, left + 30, 352 + lift, 25, Kit.Gold, 0, outline: 1.8f);
-        var next = Tower.Biomes.FirstOrDefault(b => b.Start > last.Floor);
+        var next = map.Zones.FirstOrDefault(z => z.Start > last.Floor);
         string line = !last.Best && last.OldBest - last.Floor is > 0 and <= 15 and var short_ ? $"Only {short_} from your best!"
-            : next == null ? "The sky has no ceiling." : $"{next.Start - last.Floor} more to {next.Name}";
+            : next.Start == 0 ? "The sky has no ceiling." : $"{next.Start - last.Floor} more to {map.NameAt(next.Start)}";
         kit.Text(line, 160, 385 + lift, 14, Kit.Cream, small: true);
         int want = me.Feats.Count < Feats.All.Length ? Array.FindIndex(Feats.All, f => !me.Feats.Contains(f.Id)) : -1;
         if (want >= 0) kit.Text($"Next feat: {Feats.All[want].Task}", 160, 407 + lift, 11.5f, Fade(Kit.Cream, .65f), small: true);
         if (t < .25f) return;
-        if (ui.Button("again", new(58, 446, 204, 46), "AGAIN", "again", Ui.Orange, 25) && t > .35f) Start(last.Daily);
+        if (ui.Button("again", new(58, 446, 204, 46), "AGAIN", "again", Ui.Orange, 25) && t > .35f) Again();
         if (toasts.Count > 0) return;
         if (ui.Button("burrow", new(58, 507, 97, 34), "Burrow", "shop", Ui.Green, 15)) { Open(Screen.Burrow, "back"); return; }
         if (ui.Button("home", new(165, 507, 97, 34), "Menu", "home", Ui.Violet, 15)) Home();
@@ -671,7 +729,7 @@ sealed class App : IDisposable
 
     static readonly Color[] AreaColors = [new(92, 130, 214, 255), new(158, 96, 220, 255), new(54, 176, 150, 255), new(150, 208, 244, 255), new(222, 94, 50, 255), new(255, 224, 150, 255)];
 
-    void Map(Rectangle r)
+    void Hills(Course map, Rectangle r, int floor, int best, bool pins = true)
     {
         // Hills of each area, drawn to scale against the surface at floor 300.
         float X(float row) => r.X + r.Width * Min(1, row / 330f);
@@ -680,16 +738,17 @@ sealed class App : IDisposable
         {
             float row = (x - r.X) / r.Width * 330;
             float h = Height(x);
-            var c = AreaColors[Tower.BiomeAt((int)row)];
-            DrawRectangleRec(new(x, r.Y + r.Height - h, 2.4f, h), row <= last.Floor ? c : Fade(c, .25f));
+            var c = AreaColors[map.AreaAt((int)row)];
+            DrawRectangleRec(new(x, r.Y + r.Height - h, 2.4f, h), row <= floor ? c : Fade(c, .25f));
         }
         void Pin(int row, string icon, Color c, float lift)
         {
             float x = X(row);
             kit.Tint(icon, new(x, r.Y + r.Height - Height(x) - lift), icon == "i_flag" ? .62f : .5f, c);
         }
-        if (last.OldBest > 0) Pin(last.OldBest, "i_flag", Kit.Gold, 7);
-        float mx = X(last.Floor);
+        if (!pins) return;
+        if (best > 0) Pin(best, "i_flag", Kit.Gold, 7);
+        float mx = X(floor);
         stage.Rabbit.Sit(new(mx, r.Y + r.Height - Height(mx)), me.Skin, 1, .5f, clock);
     }
 
@@ -735,6 +794,38 @@ sealed class App : IDisposable
             if (!ui.Button($"perk{i}", new(230, y + 6, 52, 17), price.ToString(), null, me.Carrots >= price ? Ui.Green : Ui.Grey, 13)) continue;
             audio.Play(Burrow.Buy(me, i) ? "buy" : "deny");
             Save();
+        }
+    }
+
+    /// <summary>Today's map, and the ones the rest of the week brings.</summary>
+    void DailyMenu()
+    {
+        Heading("DAILY MAP");
+        var now = DateTime.UtcNow;
+        int today = Courses.On(now);
+        var map = Courses.All[today];
+        Ui.Pill(new(30, 74, 260, 186), 14, new(56, 38, 92, 255));
+        kit.Text(map.Name, 160, 97, 23, Kit.Gold, outline: 1.8f);
+        kit.Text(map.Twist, 160, 118, 12, Kit.Cream, small: true);
+        Hills(map, new(46, 132, 228, 40), Tower.Surface + 30, 0, false);
+        bool tried = me.DailyDay == Date(now) && me.DailyBest > 0;
+        kit.Text(tried ? $"Your best today: floor {me.DailyBest}" : "Same tower for everyone, no upgrades", 160, 187, 12.5f, tried ? Color.White : Fade(Kit.Cream, .8f), small: true);
+        bool resume = climb.InRun && climb.S.Daily && climb.S.Day == Date(now);
+        if (ui.Button("start", new(76, 203, 168, 40), resume ? "CONTINUE" : "CLIMB", "play", Ui.Orange, 21)) { if (resume) Resume(); else Start(true); return; }
+        if (climb.InRun && !resume) kit.Text($"This ends your climb on floor {climb.S.Highest}", 160, 255, 10.5f, Kit.Red, small: true);
+        var left = now.Date.AddDays(1) - now;
+        kit.Text("COMING UP", 34, 276, 12, Kit.Cream, 0);
+        kit.Text(left.Hours > 0 ? $"Next map in {left.Hours}h {left.Minutes}m" : $"Next map in {left.Minutes + 1}m", 286, 276, 11, Fade(Kit.Cream, .75f), 1, small: true);
+        for (int i = 1; i < 7; i++)
+        {
+            var day = now.AddDays(i);
+            int id = Courses.On(day);
+            float y = 250 + i * 40;
+            Ui.Pill(new(30, y, 260, 36), 9, new(44, 32, 68, 255));
+            kit.Text(i == 1 ? "Tomorrow" : day.DayOfWeek.ToString(), 40, y + 11, 11, Fade(Kit.Cream, .7f), 0, small: true);
+            kit.Text(Courses.All[id].Name, 40, y + 25, 13.5f, Color.White, 0);
+            Hills(Courses.All[id], new(188, y + 3, 62, 30), Tower.Surface + 30, 0, false);
+            if (me.MapBest[id] > 0) kit.Text(me.MapBest[id].ToString(), 282, y + 18, 13, Kit.Gold, 1);
         }
     }
 
@@ -814,7 +905,7 @@ sealed class App : IDisposable
     // ----- Automated captures (--shot) -----
 
     /// <summary>Let the bot play a real run from a chosen floor, for screenshots and frame timing.</summary>
-    public void Rehearse(int row, uint seed, Screen show, int detail = 2)
+    public void Rehearse(int row, uint seed, Screen show, int detail = 2, int map = 0)
     {
         stage.Detail = me.Detail = detail;
         Rehearsing = true;
@@ -822,14 +913,14 @@ sealed class App : IDisposable
         me.Seen = show == Screen.Play ? me.Seen : ulong.MaxValue;
         if (show is Screen.Play or Screen.Paused)
         {
-            climb.Start(seed);
+            climb.Start(seed, map: map);
             if (row > 0) climb.Warp(row);
             Enter();
             demo = climb;
             pilot = new(climb);
             if (show == Screen.Paused) Pause();
         }
-        else if (show == Screen.Results) { last = new(row, 143, 31, 6, 96, row > me.Best, false, me.Best); Go(Screen.Results, "again"); }
+        else if (show == Screen.Results) { last = new(row, 143, 31, 6, 96, row > me.Best, map > 0, me.Best, map); Go(Screen.Results, "again"); }
         else if (show != Screen.Title) Open(show, "back");
     }
 }

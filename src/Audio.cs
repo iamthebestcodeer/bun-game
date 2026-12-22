@@ -53,6 +53,8 @@ sealed class Audio : IDisposable
         {
             // The hop climbs a scale with your flow, so a good run sounds like one.
             case Ev.Jump: Play("jump", .5f, (1 + Math.Min(g.S.Flow, 50) * .008f) * loose, x); break;
+            case Ev.Reach: Play("jump", .7f, 1.35f, x); break;
+            case Ev.Clutch: Play("close", .7f, 1.1f, x); break;
             case Ev.Land: Play("land", .6f, (h.Value == (int)Kind.Brittle ? 1.3f : 1) * loose, x); break;
             case Ev.Break: Play("break", .45f * near, loose, x); break;
             case Ev.Spring: Play("spring", .8f, loose, x); break;

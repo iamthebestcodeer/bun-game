@@ -40,6 +40,8 @@ sealed class Stage : IDisposable
     bool Lit => Detail > 0;
     /// <summary>How much of the scene shows behind a menu.</summary>
     public float Dim = 1;
+    /// <summary>Only the scenery and its monsters, for cover pictures.</summary>
+    public bool Bare;
     /// <summary>Seconds the action should pause for, so big hits land.</summary>
     public float Hold;
     public float Scale { get; private set; } = 1;
@@ -80,12 +82,22 @@ sealed class Stage : IDisposable
 
     public void React(Happening h)
     {
-        var look = Looks[Tower.BiomeAt(Math.Max(0, Game.S.Highest))];
+        var look = Looks[Game.Map.AreaAt(Math.Max(0, Game.S.Highest))];
         var at = h.At;
         switch (h.Kind)
         {
             case Ev.Jump:
                 sparks.Puff(at, 3, 40, Fade(look.Chip, .4f));
+                break;
+            case Ev.Reach:
+                sparks.Ring(at - new Vector2(0, 10), 6, 44, .28f, Color.White);
+                sparks.Burst("star", at, 7, 150, .4f, .4f, Kit.Gold, true, 0);
+                break;
+            case Ev.Clutch:
+                sparks.Burst("star", at, 14, 210, .55f, .55f, Kit.Gold, true, 0);
+                sparks.Ring(at, 8, 70, .35f, Kit.Gold);
+                trauma = Max(trauma, .2f);
+                Note("CLUTCH!", at - new Vector2(0, 26), 24, Kit.Gold);
                 break;
             case Ev.Land:
                 landedRow = (int)Round((Climb.Ground - at.Y) / Climb.Step);
@@ -196,7 +208,7 @@ sealed class Stage : IDisposable
         Kind.Phase => "phase",
         Kind.Spring => "spring",
         Kind.Glider => "glider",
-        _ => $"ledge{Tower.BiomeAt(row)}{(row % 2 == 0 ? "a" : "b")}"
+        _ => $"ledge{Game.Map.AreaAt(row)}{(row % 2 == 0 ? "a" : "b")}"
     };
 
     // ----- Frame -----
@@ -235,9 +247,13 @@ sealed class Stage : IDisposable
         var quarter = view;
         quarter.Offset /= 4;
         quarter.Zoom /= 4;
-        int biome = Tower.BiomeAt(s.Highest);
-        float into = biome == 0 ? 1 : Math.Clamp((s.Highest - Tower.Biomes[biome].Start) / 5f, 0, 1);
-        lens.BeginLights(Lit ? Kit.Mix(Looks[Math.Max(0, biome - 1)].Ambient, Looks[biome].Ambient, into) : new(170, 170, 176, 255));
+        int biome = Game.Map.AreaAt(s.Highest);
+        int zone = Game.Map.ZoneAt(s.Highest), before = Game.Map.Zones[Math.Max(0, zone - 1)].Area;
+        float into = zone == 0 ? 1 : Math.Clamp((s.Highest - Game.Map.Zones[zone].Start) / 5f, 0, 1);
+        var ambient = Lit ? Kit.Mix(Looks[before].Ambient, Looks[biome].Ambient, into) : new(170, 170, 176, 255);
+        // Without lights there is nothing to see by, so low graphics only dims.
+        if (Game.Map.Rule == Rule.Dark) ambient = Kit.Mix(ambient, new(14, 12, 30, 255), Lit ? .8f : .35f);
+        lens.BeginLights(ambient);
         BeginMode2D(quarter);
         if (Lit) Lights(feet, biome);
         EndMode2D();
@@ -306,7 +322,7 @@ sealed class Stage : IDisposable
         }
         sparks.Draw(false);
         Gulp();
-        if (s.Phase is not (Phase.Splash or Phase.Over))
+        if (!Bare && s.Phase is not (Phase.Splash or Phase.Over))
         {
             bunny.Draw(Game, feet, Skin, time);
             if (s.Shield)
@@ -352,16 +368,16 @@ sealed class Stage : IDisposable
     void Backdrop()
     {
         // Far layers trail behind the camera, and swap between areas as the rabbit climbs.
-        int biome = Tower.BiomeAt((int)((Climb.Ground - camera - 300) / Climb.Step));
+        int zone = Game.Map.ZoneAt((int)((Climb.Ground - camera - 300) / Climb.Step)), biome = Game.Map.Zones[zone].Area;
         float into = 1;
-        if (biome > 0) into = Math.Clamp(((Climb.Ground - camera - 300) / Climb.Step - Tower.Biomes[biome].Start) / 4, 0, 1);
+        if (zone > 0) into = Math.Clamp(((Climb.Ground - camera - 300) / Climb.Step - Game.Map.Zones[zone].Start) / 4, 0, 1);
         void Layer(int i, float alpha)
         {
             // Kept dim and cool so ledges and monsters always read first.
             Kit.Tile(backs[i], -10, 330, top, bottom, 340, -camera * .72f, tint: Fade(new Color(158, 158, 172, 255), alpha));
             Kit.Tile(mids[i], -10, 330, top, bottom, 340, -camera * .42f, tint: Fade(new Color(140, 140, 156, 255), alpha));
         }
-        if (into < 1) Layer(biome - 1, 1);
+        if (into < 1) Layer(Game.Map.Zones[zone - 1].Area, 1);
         Layer(biome, into);
         // Slanted light from high above
         if (biome is 0 or 2 or 5 && Lit)
@@ -377,10 +393,12 @@ sealed class Stage : IDisposable
     void Walls()
     {
         const float width = 512 / 3f, tile = 2048 / 3f, lip = 60;
-        for (int i = 0; i < 6; i++)
+        var zones = Game.Map.Zones;
+        for (int z = 0; z < zones.Length; z++)
         {
-            float start = i == 0 ? bottom : Climb.RowY(Tower.Biomes[i].Start) + 90;
-            float end = i == 5 ? top : Climb.RowY(Tower.Biomes[i + 1].Start) - 60;
+            int i = zones[z].Area;
+            float start = z == 0 ? bottom : Climb.RowY(zones[z].Start) + 90;
+            float end = z == zones.Length - 1 ? top : Climb.RowY(zones[z + 1].Start) - 60;
             if (start < top || end > bottom) continue;
             void Side(float from, float to, float fade0, float fade1)
             {
@@ -397,9 +415,10 @@ sealed class Stage : IDisposable
                     if (x1 > x0) DrawRectangleGradientV((int)Floor(x0), (int)Floor(t), (int)Ceiling(x1 - x0) + 1, (int)Ceiling(b - t) + 1, Fade(deep, A(t)), Fade(deep, A(b)));
                 }
             }
-            Side(Max(end, top), i == 0 ? start : start - 150, 1, 1);
-            if (i > 0) Side(start - 150, start, 1, 0);
+            Side(Max(end, top), z == 0 ? start : start - 150, 1, 1);
+            if (z > 0) Side(start - 150, start, 1, 0);
         }
+        if (Bare) return;
         // Painted floor numbers
         int low = (int)((Climb.Ground - bottom) / Climb.Step), high = (int)((Climb.Ground - top) / Climb.Step) + 1;
         for (int row = Math.Max(10, low - low % 10); row <= high; row += 10)
@@ -448,7 +467,7 @@ sealed class Stage : IDisposable
         y += danger * danger * 1.4f * Sin(time * 67);
         var anchor = new Vector2(4f / 95, 9f / 38);
         var scale = new Vector2(dir * grow, 1);
-        ref readonly var stone = ref kind == Kind.Brittle ? ref art.Brittle : ref art.Ledges[Tower.BiomeAt(f.Row) * 2 + f.Row % 2];
+        ref readonly var stone = ref kind == Kind.Brittle ? ref art.Brittle : ref art.Ledges[Game.Map.AreaAt(f.Row) * 2 + f.Row % 2];
         float middle = edge + dir * Climb.LedgeWidth / 2;
         switch (kind)
         {
@@ -607,7 +626,7 @@ sealed class Stage : IDisposable
 
     void Motes()
     {
-        int biome = Tower.BiomeAt(Game.S.Highest);
+        int biome = Game.Map.AreaAt(Game.S.Highest);
         float h = bottom - top;
         BeginBlendMode(BlendMode.Additive);
         for (int i = 0; i < 44; i++)
@@ -641,7 +660,16 @@ sealed class Stage : IDisposable
             var hot = Kit.Mix(Fire, Kit.Sky, frost);
             float flicker = .8f + .06f * Sin(time * 9) + .05f * Sin(time * 23);
             for (int i = 0; i < 4; i++) kit.Glow(new(40 + i * 80, lavaY + 10), 170, hot, flicker * .75f);
-            DrawRectangle((int)left, (int)lavaY, (int)(right - left), (int)Max(0, bottom - lavaY), new(150, 150, 150, 255));
+            // The lava lights itself, and less and less of the rock beside it. A splash fills the whole view.
+            bool flood = s.Phase is Phase.Splash or Phase.Over;
+            int from = flood ? (int)left : 24, to = flood ? (int)right : 296, level = (int)lavaY, deep = (int)Max(0, bottom - lavaY);
+            Color lit = new(150, 150, 150, 255), dark = new(150, 150, 150, 0);
+            DrawRectangle(from, level, to - from, deep, lit);
+            if (!flood)
+            {
+                DrawRectangleGradientH(from - 130, level, 130, deep, dark, lit);
+                DrawRectangleGradientH(to, level, 130, deep, lit, dark);
+            }
         }
         foreach (var f in s.Floors)
         {
